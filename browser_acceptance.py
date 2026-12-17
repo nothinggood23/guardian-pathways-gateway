@@ -10,7 +10,9 @@ OUT.mkdir(exist_ok=True)
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)
     for label,viewport in [("desktop",{"width":1440,"height":900}),("mobile",{"width":390,"height":844})]:
-        page=browser.new_page(viewport=viewport,device_scale_factor=1)
+        # Test-only CSP bypass permits axe injection; production CSP stays unchanged.
+        context=browser.new_context(viewport=viewport,device_scale_factor=1,bypass_csp=True)
+        page=context.new_page()
         errors=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
         page.goto(BASE+"/login",wait_until="networkidle")
@@ -122,6 +124,6 @@ with sync_playwright() as p:
                           for v in audit["violations"] if v["impact"] in ("critical","serious")]
                 assert not failures, f"axe accessibility violations at {route}: {failures}"
         assert not errors,errors
-        page.close()
+        context.close()
     browser.close()
 print("Chromium desktop/mobile acceptance passed; screenshots saved.")
