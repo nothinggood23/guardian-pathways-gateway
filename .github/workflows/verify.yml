@@ -33,6 +33,32 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/)" = "401"
           curl -fsS http://127.0.0.1:18000/health | grep -q '"status":"ok"'
           docker rm -f guardian-ci
+      - name: Rehearse container restart with persistent disposable database
+        run: |
+          docker volume create guardian-ci-restart
+          docker run -d --name guardian-restart-a -p 127.0.0.1:18001:8000 \
+            -v guardian-ci-restart:/data \
+            -e SECRET_KEY=ci-only-secret-do-not-use-in-production \
+            -e ADMIN_PASSWORD_HASH=ci-placeholder -e HTTPS=0 guardian-demo
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18001/health || true)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+          docker rm -f guardian-restart-a
+          docker run -d --name guardian-restart-b -p 127.0.0.1:18001:8000 \
+            -v guardian-ci-restart:/data \
+            -e SECRET_KEY=ci-only-secret-do-not-use-in-production \
+            -e ADMIN_PASSWORD_HASH=ci-placeholder -e HTTPS=0 guardian-demo
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18001/health || true)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+          docker rm -f guardian-restart-b
+          docker volume rm guardian-ci-restart
 
   browser:
     runs-on: ubuntu-latest
