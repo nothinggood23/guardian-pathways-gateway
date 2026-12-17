@@ -23,6 +23,10 @@ class HTTPTests(unittest.TestCase):
             csrf=self.csrf(c,'/login')
             self.assertEqual(c.post('/login',data={'csrf':csrf,'username':username,'password':password}).status_code,302)
             self.assertEqual(c.get(allowed).status_code,200)
+            if username=='caseworker':
+                self.assertNotIn(b'Financial operations',c.get('/').data)
+                self.assertNotIn(b'Obligations',c.get('/').data)
+            else: self.assertEqual(c.get('/').status_code,302)
             self.assertEqual(c.get(denied).status_code,403)
             self.assertEqual(c.get('/staff').status_code,403)
         admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
