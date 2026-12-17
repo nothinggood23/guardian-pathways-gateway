@@ -181,7 +181,7 @@ def mfa_challenge():
  version=session.get('mfa_version')
  if not username or not version or staff.validate(DB,username,version) is None: session.clear(); abort(403)
  if request.method=='POST':
-  if staff.locked(DB,username) or not staff.verify_mfa(DB,username,request.form.get('code','')):
+  if staff.locked(DB,username) or not staff.consume_mfa(DB,username,request.form.get('code','')):
    staff.failure(DB,username)
    abort(403)
   role=staff.validate(DB,username,version)
