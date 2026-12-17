@@ -65,6 +65,20 @@ with sync_playwright() as p:
         assert page.get_by_role("heading").count()>=1
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
 
+        # Basic accessible-name and keyboard focus acceptance checks.
+        for route in ["/login", "/", "/finance" if label=="desktop" else "/case/1"]:
+            response=page.goto(BASE+route)
+            if response.status != 200:
+                continue
+            unnamed=page.locator("input:not([type=hidden]), select, textarea").evaluate_all(
+                """els => els.filter(e => !e.getAttribute('aria-label') &&
+                    !e.getAttribute('aria-labelledby') &&
+                    !e.labels?.length &&
+                    !e.getAttribute('title')).map(e => e.outerHTML)""")
+            assert not unnamed, f"Unlabeled form controls at {route}: {unnamed}"
+        page.goto(BASE+"/login")
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.activeElement !== document.body"), "Keyboard focus did not advance"
         assert not errors,errors
         page.close()
     browser.close()
