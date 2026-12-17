@@ -42,3 +42,7 @@ Authenticated staff can change their password at `/staff/password`. Administrato
 Staff can visit `/staff/mfa` after login, enter the displayed 32-character Base32 secret into a compatible authenticator app, and confirm a six-digit code. Enabling MFA revokes prior sessions. Subsequent logins require password plus authenticator code. Repeated incorrect codes use the staff lockout counter.
 
 **Limitations:** MFA is currently opt-in rather than enforced. Enrollment secrets remain server-side behind a ten-minute nonce; active TOTP secrets are stored in SQLite without application-level encryption. No recovery codes, administrator recovery workflow, trusted-device controls, or production identity provider are provided. Protect database backups and do not use this prototype for real participant records.
+
+## Verification and deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for local Docker setup, required environment variables, an acceptance checklist, and explicit limitations. The `/health` endpoint provides a minimal status response. Staff TOTP codes are consumed at most once per time step; this is not a substitute for production identity management.
