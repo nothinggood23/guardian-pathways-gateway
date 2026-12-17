@@ -1,0 +1,108 @@
+import os,secrets,hmac
+from flask import Flask,request,session,redirect,render_template_string,abort
+from werkzeug.security import check_password_hash
+import ledger,enrollment,accounts,finance
+app=Flask(__name__)
+app.secret_key=os.environ['SECRET_KEY']
+app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=os.getenv('HTTPS','1')=='1',MAX_CONTENT_LENGTH=16384,PERMANENT_SESSION_LIFETIME=1800)
+DB=os.getenv('DATABASE','integrated-demo.db')
+ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB)
+STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:#101827;color:#eee;font:16px system-ui;max-width:1000px;margin:auto;padding:20px}h1,h2,a{color:#d4b77d}section{background:#202b3d;padding:18px;border-radius:12px;margin:16px 0}input,select,button{padding:10px;margin:6px;max-width:90%}button{background:#d4b77d;border:0;border-radius:6px}article{padding:10px;border-bottom:1px solid #526074}</style>"""
+@app.before_request
+def guard():
+ if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
+ if request.endpoint in ('login','participant_login','static'): return
+ if request.endpoint in ('participant_home','logout') and session.get('participant'): return
+ if not session.get('staff'): abort(403) if session.get('participant') else abort(401)
+@app.after_request
+def headers(r):
+ r.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
+@app.route('/login',methods=['GET','POST'])
+def login():
+ if request.method=='POST':
+  if not check_password_hash(os.environ['ADMIN_PASSWORD_HASH'],request.form.get('password','')): abort(403)
+  session.clear(); session.update(staff=True,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
+ session.setdefault('csrf',secrets.token_hex(32))
+ return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><input type=password name=password required><button>Sign in</button></form>')
+@app.post('/logout')
+def logout():
+ session.clear(); return redirect('/login')
+@app.get('/')
+def home():
+ session.setdefault('csrf',secrets.token_hex(32))
+ with ledger.transaction(DB) as c:
+  cases=c.execute('SELECT * FROM cases ORDER BY id').fetchall()
+  obligations=[dict(r,balance=ledger.balance(c,r['id'])) for r in c.execute('SELECT * FROM obligations ORDER BY id')]
+  entries=c.execute('SELECT * FROM entries ORDER BY id DESC').fetchall()
+  audit=c.execute('SELECT * FROM audit ORDER BY id DESC').fetchall()
+ return render_template_string(STYLE+HOME,cases=cases,obligations=obligations,entries=entries,audit=audit,token=secrets.token_hex(24),total=sum(r['balance'] for r in obligations),reversed_ids={r['reversal'] for r in entries})
+HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds or government affiliation.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>Overview</h2><a href=/finance>Financial operations</a> · {{cases|length}} fictional cases · {{total}} cents outstanding</section><section><h2>Enrollment registry</h2>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}<form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form></section><section><h2>Obligations</h2>{% for o in obligations %}<article>Case {{o.case_id}} · {{o.category}} · {{o.balance}} cents remaining</article>{% endfor %}<form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select name=obligation>{% for o in obligations %}<option value={{o.id}}>Case {{o.case_id}} / {{o.category}}</option>{% endfor %}</select><input type=number name=cents min=1 required><button>Record simulated transaction</button></form></section><section><h2>Ledger</h2>{% for e in entries %}<article>SIM-{{e.id}} · {{e.cents}} cents · {{e.created}} {% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse</button></form>{% endif %}</article>{% endfor %}</section><section><h2>Audit history</h2>{% for a in audit %}<article>{{a.action}} · {{a.target}} · {{a.created}}</article>{% endfor %}</section>"""
+@app.post('/simulate')
+def simulate():
+ try: ledger.record(DB,int(request.form['obligation']),int(request.form['cents']),request.form['token'])
+ except (ValueError,KeyError): abort(400)
+ return redirect('/')
+@app.post('/reverse')
+def reverse():
+ try:
+  eid=int(request.form['entry'])
+  with ledger.transaction(DB) as c: r=c.execute('SELECT * FROM entries WHERE id=?',(eid,)).fetchone()
+  if not r: abort(400)
+  ledger.record(DB,r['obligation'],-r['cents'],request.form['token'],eid)
+ except (ValueError,KeyError): abort(400)
+ return redirect('/')
+@app.post('/enroll')
+def enroll():
+ try: enrollment.create(DB,int(request.form['number']),request.form['status'])
+ except (ValueError,KeyError): abort(400)
+ return redirect('/')
+@app.route('/case/<int:i>',methods=['GET','POST'])
+def profile(i):
+ if request.method=='POST':
+  try:
+   if 'kind' in request.form: enrollment.mark(DB,i,request.form['kind'])
+   else: enrollment.update(DB,i,request.form['status'])
+  except (ValueError,KeyError): abort(400)
+  return redirect(f'/case/{i}')
+ with ledger.transaction(DB) as c:
+  p=c.execute('SELECT * FROM cases WHERE id=?',(i,)).fetchone()
+  if not p: abort(404)
+  req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
+  hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
+ return render_template_string(STYLE+PROFILE,p=p,req=req,hist=hist)
+PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Demo portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><input type=password name=password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Requirements</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><select name=status><option>Pending</option><option>Active</option><option>Completed</option></select><button>Update</button></form></section><section><h2>History</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
+@app.get('/finance')
+def financial_center():
+ try:
+  case_id=int(request.args['case']) if request.args.get('case') else None
+  category=request.args.get('category') or None
+  data=finance.report(DB,case_id,category)
+  plan=None
+  if request.args.get('installment'):
+   oid=int(request.args['obligation'])
+   if oid not in {r['id'] for r in data['rows']}: raise ValueError('Outside filter')
+   plan=finance.projection(DB,oid,int(request.args['installment']))
+ except (ValueError,KeyError): abort(400)
+ return render_template_string(STYLE+FINANCE,data=data,plan=plan,case_id=case_id,category=category)
+FINANCE="""<a href='/'>Dashboard</a><h1>Financial operations</h1><p>FICTIONAL SIMULATION ONLY — no actual funds or bank settlement.</p><form method=get>Case <input type=number name=case value='{{case_id or ""}}'><select name=category><option value=''>All</option>{% for k in ['service','restricted'] %}<option {% if category==k %}selected{% endif %}>{{k}}</option>{% endfor %}</select><button>Filter</button></form>{% for k,t in data.totals.items() %}<section><h2>{{k}}</h2>Assessed {{t.assessed}} · Net {{t.net}} · Outstanding {{t.outstanding}} cents</section>{% endfor %}<section><h2>Statements</h2>{% for r in data.rows %}<article>{{r.name}} · {{r.category}} · {{r.outstanding}} cents remaining</article>{% endfor %}</section><section><h2>Installment projection</h2><form method=get><input type=hidden name=case value='{{case_id or ""}}'><input type=hidden name=category value='{{category or ""}}'><select name=obligation>{% for r in data.rows %}<option value='{{r.id}}'>Obligation {{r.id}}</option>{% endfor %}</select><input name=installment type=number min=1 required><button>Calculate</button></form>{% if plan %}<p>{{plan.count}} installments, final {{plan.final}} cents; projection only.</p>{% endif %}</section><section><h2>Transactions</h2>{% for e in data.entries %}<article>SIM-{{e.id}} · {{e.cents}} cents</article>{% endfor %}</section><section><h2>Consistency</h2>{% for issue in data.issues %}<p>{{issue}}</p>{% else %}<p>No selected ledger inconsistencies detected. Not bank reconciliation.</p>{% endfor %}</section>"""
+@app.post('/case/<int:i>/credentials')
+def credentials(i):
+ try: accounts.provision(DB,i,request.form['password'])
+ except (ValueError,KeyError): abort(400)
+ return redirect(f'/case/{i}')
+@app.route('/participant/login',methods=['GET','POST'])
+def participant_login():
+ if request.method=='POST':
+  try: i=int(request.form['case']); proof=accounts.authenticate(DB,i,request.form['password'])
+  except (ValueError,KeyError,OverflowError): abort(403)
+  if not proof: abort(403)
+  session.clear(); session.update(participant=i,proof=proof,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/participant')
+ session.setdefault('csrf',secrets.token_hex(32))
+ return render_template_string(STYLE+"<h1>Fictional participant login</h1><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=case required><input type=password name=password required><button>Sign in</button></form><a href=/login>Staff login</a>")
+@app.get('/participant')
+def participant_home():
+ if not session.get('participant'): abort(403)
+ try: data=accounts.snapshot(DB,session['participant'],session.get('proof'))
+ except PermissionError: session.clear(); abort(403)
+ return render_template_string(STYLE+PARTICIPANT,**data)
+PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simulated payments only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>{{p.name}}</h2>{{p.agreement}} · {{p.status}}</section><section><h2>Requirements</h2>{% for r in req %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endfor %}</section><section><h2>Simulated account statement</h2>{% for o in obs %}<p>{{o.category}} · {{o.balance}} cents remaining</p>{% endfor %}</section><section><h2>Simulated transaction history</h2>{% for e in entries %}<p>SIM-{{e.id}} · {{e.cents}} cents · {{e.created}}</p>{% endfor %}</section>"""
