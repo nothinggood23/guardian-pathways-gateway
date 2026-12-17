@@ -10,9 +10,13 @@
 
 **Privacy correction:** Earlier CI screenshots contained a TOTP enrollment secret from the disposable fictional CI account. Commit `dca796fd7fd87658da929ffcd2ff29686069ddb1` masks the secret before taking future screenshots. That correction must pass a fresh workflow before final acceptance. Never use real account secrets or participant information in CI.
 
+## Redaction follow-up — verified
+
+GitHub Actions [run #80](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50034186679) passed both jobs on commit `5a5e3846ce71135974b8cd793ba79d172e9d4c40`. Downloaded the 18-image screenshot artifact and visually inspected desktop and mobile MFA setup screenshots: both show `[REDACTED TEST SECRET]` instead of the TOTP enrollment value. The fictional case-profile and desktop dashboard screens were also visually inspected. **The screenshot-redaction condition is satisfied.**
+
 ## Conditions remaining before final demo sign-off
 
-1. Verify the post-redaction CI run and inspect its screenshot artifact for secrets.
+1. **Complete:** post-redaction CI run passed and desktop/mobile MFA screenshots were inspected for redaction.
 2. Confirm manual keyboard-only navigation, accessible names, contrast, and zoom on desktop/mobile.
 3. Run backup/restore rehearsal on disposable SQLite data and verify transaction/history integrity.
 4. Confirm installation instructions on a separate machine and document rollback procedures.
