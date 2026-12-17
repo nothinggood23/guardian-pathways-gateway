@@ -21,7 +21,7 @@ form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{
 @app.before_request
 def guard():
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
- if request.endpoint in ('login','participant_login','mfa_challenge','static'): return
+ if request.endpoint in ('login','participant_login','mfa_challenge','health','static'): return
  if request.endpoint in ('participant_home','logout') and session.get('participant'): return
  if session.get('staff'):
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
