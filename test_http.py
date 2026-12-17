@@ -17,9 +17,9 @@ class HTTPTests(unittest.TestCase):
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)
-        self.assertEqual(c.post('/login',data={'password':'demo-test-password'}).status_code,403)
+        self.assertEqual(c.post('/login',data={'username':'admin','password':'demo-test-password'}).status_code,403)
         token=self.csrf(c,'/login')
-        self.assertEqual(c.post('/login',data={'csrf':token,'password':'wrong'}).status_code,403)
+        self.assertEqual(c.post('/login',data={'csrf':token,'username':'admin','password':'wrong'}).status_code,403)
         self.assertEqual(c.post('/login',data={'csrf':token,'password':'demo-test-password'}).status_code,302)
         for path in ('/','/finance','/case/1'):
             self.assertEqual(c.get(path).status_code,200)
