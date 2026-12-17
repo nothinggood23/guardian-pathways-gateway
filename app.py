@@ -45,6 +45,10 @@ def logout():
 @app.get('/')
 def home():
  session.setdefault('csrf',secrets.token_hex(32))
+ if session.get('role')=='finance_officer': return redirect('/finance')
+ if session.get('role')=='case_manager':
+  with ledger.transaction(DB) as c: cases=c.execute('SELECT id,name,status,agreement FROM cases ORDER BY id').fetchall()
+  return render_template_string(STYLE+"""<h1>Case management</h1><p>Fictional demo cases only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}</section><form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form>""",cases=cases)
  with ledger.transaction(DB) as c:
   cases=c.execute('SELECT * FROM cases ORDER BY id').fetchall()
   obligations=[dict(r,balance=ledger.balance(c,r['id'])) for r in c.execute('SELECT * FROM obligations ORDER BY id')]
