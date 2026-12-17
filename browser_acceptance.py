@@ -79,6 +79,21 @@ with sync_playwright() as p:
         page.goto(BASE+"/login")
         page.keyboard.press("Tab")
         assert page.evaluate("document.activeElement !== document.body"), "Keyboard focus did not advance"
+        # Check that primary screens fit at mobile and desktop widths without
+        # unexpected horizontal page scrolling. A focused 200% zoom proxy
+        # uses half-width CSS viewports; this is not a manual WCAG audit.
+        for width in ([320, 390] if label=="mobile" else [720, 1440]):
+            page.set_viewport_size({"width":width,"height":844})
+            for route in ["/login","/"]:
+                response=page.goto(BASE+route)
+                if response.status != 200:
+                    continue
+                overflow=page.evaluate("""() => ({
+                    scroll: document.documentElement.scrollWidth,
+                    client: document.documentElement.clientWidth
+                })""")
+                assert overflow["scroll"] <= overflow["client"] + 2, (
+                    f"Horizontal overflow at {route}, {width}px: {overflow}")
         assert not errors,errors
         page.close()
     browser.close()
