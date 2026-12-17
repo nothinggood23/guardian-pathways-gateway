@@ -108,6 +108,22 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(r.headers['Referrer-Policy'],'no-referrer')
         self.assertEqual(r.headers['X-Frame-Options'],'DENY')
         self.assertEqual(r.headers['Cache-Control'],'no-store')
+    def test_unauthorized_writes_and_csrf(self):
+        import staff
+        c=self.app.test_client()
+        for path,data in [
+            ('/simulate',{'obligation':'1','cents':'100','token':'unauthorized'}),
+            ('/reverse',{'entry':'1','token':'unauthorized'}),
+            ('/enroll',{'number':'999','status':'Pending'}),
+            ('/staff/disable',{'username':'admin'}),
+        ]:
+            self.assertEqual(c.post(path,data=data).status_code,403)
+        csrf=self.csrf(c,'/login')
+        self.assertEqual(c.post('/login',data={'csrf':csrf,'username':'admin','password':'demo-test-password'}).status_code,302)
+        self.assertEqual(c.post('/enroll',data={'number':'999','status':'Pending'}).status_code,403)
+        self.assertEqual(c.post('/staff/disable',data={'username':'admin'}).status_code,403)
+        with c.session_transaction() as sess: token=sess['csrf']
+        self.assertEqual(c.post('/enroll',data={'csrf':token,'number':'998','status':'Pending'}).status_code,302)
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)
