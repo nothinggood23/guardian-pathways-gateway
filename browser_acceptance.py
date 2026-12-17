@@ -94,6 +94,19 @@ with sync_playwright() as p:
                 })""")
                 assert overflow["scroll"] <= overflow["client"] + 2, (
                     f"Horizontal overflow at {route}, {width}px: {overflow}")
+        # Ensure every interactive control has a visible focus indicator
+        # when navigated to by keyboard (basic automated smoke check).
+        page.goto(BASE+"/login")
+        page.keyboard.press("Tab")
+        focused=page.evaluate("""() => {
+            const e=document.activeElement;
+            const style=getComputedStyle(e);
+            return {tag:e.tagName, outlineStyle:style.outlineStyle,
+                outlineWidth:style.outlineWidth};
+        }""")
+        assert focused["tag"] in ("INPUT","BUTTON","A"), focused
+        assert focused["outlineStyle"] != "none" and focused["outlineWidth"] != "0px", (
+            f"Keyboard focus indicator missing: {focused}")
         assert not errors,errors
         page.close()
     browser.close()
