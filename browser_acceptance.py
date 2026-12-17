@@ -28,7 +28,7 @@ with sync_playwright() as p:
         page.get_by_role("link",name="Financial operations").click()
         assert page.get_by_role("heading",name="Financial operations").is_visible()
         page.screenshot(path=str(OUT/f"{label}-finance.png"),full_page=True)
-        for route,heading,slug in [("/staff","Staff administration","staff"),("/staff/mfa","Set up authenticator","mfa-setup"),("/staff/password","Change password","password")]:
+        for route,heading,slug in [("/staff","Staff administration","staff"),("/staff/mfa","Set up authenticator","mfa-setup"),("/staff/password","Change staff password","password")]:
             page.goto(BASE+route)
             assert page.get_by_role("heading",name=heading).is_visible()
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
