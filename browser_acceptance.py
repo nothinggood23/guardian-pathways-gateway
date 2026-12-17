@@ -50,6 +50,7 @@ with sync_playwright() as p:
         assert page.get_by_role("heading",name="Case management").is_visible()
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
+        page.goto(BASE+"/")
         page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
         # Case manager can create a fictional enrollment and inspect its profile.
         page.goto(BASE+"/")
