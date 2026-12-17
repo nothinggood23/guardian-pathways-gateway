@@ -59,6 +59,8 @@ jobs:
           done
       - name: Exercise Chromium desktop and mobile views
         run: python browser_acceptance.py
+      - name: Rehearse SQLite backup and restore with fictional browser data
+        run: python backup_restore_drill.py "$RUNNER_TEMP/browser-demo.sqlite"
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
