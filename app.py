@@ -1,7 +1,7 @@
 import os,secrets,hmac,sqlite3
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
-import ledger,enrollment,accounts,finance,staff
+import ledger,enrollment,accounts,finance,staff,totp
 app=Flask(__name__)
 app.secret_key=os.environ['SECRET_KEY']
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=os.getenv('HTTPS','1')=='1',MAX_CONTENT_LENGTH=16384,PERMANENT_SESSION_LIFETIME=1800)
@@ -11,7 +11,7 @@ STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><style
 @app.before_request
 def guard():
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
- if request.endpoint in ('login','participant_login','static'): return
+ if request.endpoint in ('login','participant_login','mfa_challenge','static'): return
  if request.endpoint in ('participant_home','logout') and session.get('participant'): return
  if session.get('staff'):
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
@@ -37,8 +37,13 @@ def login():
   if not auth:
    staff.failure(DB,username)
    abort(403)
-  staff.clear_failures(DB,username)
   role,version=auth
+  if staff.mfa_required(DB,username):
+   session.clear()
+   session.update(mfa_pending=username,mfa_version=version,csrf=secrets.token_hex(32))
+   session.permanent=True
+   return redirect('/login/mfa')
+  staff.clear_failures(DB,username)
   session.clear(); session.update(staff=True,username=username,role=role,staff_version=version,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
  session.setdefault('csrf',secrets.token_hex(32))
  return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><input name=username required placeholder=Username><input type=password name=password required><button>Sign in</button></form>')
@@ -51,14 +56,14 @@ def home():
  if session.get('role')=='finance_officer': return redirect('/finance')
  if session.get('role')=='case_manager':
   with ledger.transaction(DB) as c: cases=c.execute('SELECT id,name,status,agreement FROM cases ORDER BY id').fetchall()
-  return render_template_string(STYLE+"""<h1>Case management</h1><a href='/staff/password'>Change password</a><p>Fictional demo cases only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}</section><form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form>""",cases=cases)
+  return render_template_string(STYLE+"""<h1>Case management</h1><a href='/staff/password'>Change password</a> · <a href='/staff/mfa'>Authenticator setup</a><p>Fictional demo cases only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}</section><form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form>""",cases=cases)
  with ledger.transaction(DB) as c:
   cases=c.execute('SELECT * FROM cases ORDER BY id').fetchall()
   obligations=[dict(r,balance=ledger.balance(c,r['id'])) for r in c.execute('SELECT * FROM obligations ORDER BY id')]
   entries=c.execute('SELECT * FROM entries ORDER BY id DESC').fetchall()
   audit=c.execute('SELECT * FROM audit ORDER BY id DESC').fetchall()
  return render_template_string(STYLE+HOME,cases=cases,obligations=obligations,entries=entries,audit=audit,token=secrets.token_hex(24),total=sum(r['balance'] for r in obligations),reversed_ids={r['reversal'] for r in entries})
-HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds or government affiliation.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>Overview</h2><a href=/finance>Financial operations</a> · <a href=/staff>Staff administration</a> · <a href=/staff/password>Change password</a> · {{cases|length}} fictional cases · {{total}} cents outstanding</section><section><h2>Enrollment registry</h2>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}<form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form></section><section><h2>Obligations</h2>{% for o in obligations %}<article>Case {{o.case_id}} · {{o.category}} · {{o.balance}} cents remaining</article>{% endfor %}<form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select name=obligation>{% for o in obligations %}<option value={{o.id}}>Case {{o.case_id}} / {{o.category}}</option>{% endfor %}</select><input type=number name=cents min=1 required><button>Record simulated transaction</button></form></section><section><h2>Ledger</h2>{% for e in entries %}<article>SIM-{{e.id}} · {{e.cents}} cents · {{e.created}} {% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse</button></form>{% endif %}</article>{% endfor %}</section><section><h2>Audit history</h2>{% for a in audit %}<article>{{a.action}} · {{a.target}} · {{a.created}}</article>{% endfor %}</section>"""
+HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds or government affiliation.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>Overview</h2><a href=/finance>Financial operations</a> · <a href=/staff>Staff administration</a> · <a href=/staff/password>Change password</a> · <a href=/staff/mfa>Authenticator setup</a> · {{cases|length}} fictional cases · {{total}} cents outstanding</section><section><h2>Enrollment registry</h2>{% for p in cases %}<article><a href='/case/{{p.id}}'>{{p.name}}</a> · {{p.status}} · {{p.agreement}}</article>{% endfor %}<form method=post action=/enroll><input type=hidden name=csrf value='{{session.csrf}}'><input type=number name=number min=1 max=999999 required><select name=status><option>Pending</option><option>Active</option></select><button>Add fictional case</button></form></section><section><h2>Obligations</h2>{% for o in obligations %}<article>Case {{o.case_id}} · {{o.category}} · {{o.balance}} cents remaining</article>{% endfor %}<form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select name=obligation>{% for o in obligations %}<option value={{o.id}}>Case {{o.case_id}} / {{o.category}}</option>{% endfor %}</select><input type=number name=cents min=1 required><button>Record simulated transaction</button></form></section><section><h2>Ledger</h2>{% for e in entries %}<article>SIM-{{e.id}} · {{e.cents}} cents · {{e.created}} {% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse</button></form>{% endif %}</article>{% endfor %}</section><section><h2>Audit history</h2>{% for a in audit %}<article>{{a.action}} · {{a.target}} · {{a.created}}</article>{% endfor %}</section>"""
 @app.post('/simulate')
 def simulate():
  try: ledger.record(DB,int(request.form['obligation']),int(request.form['cents']),request.form['token'])
@@ -159,3 +164,34 @@ def staff_reset():
   session.clear()
   return redirect('/login')
  return redirect('/staff')
+
+@app.route('/login/mfa',methods=['GET','POST'])
+def mfa_challenge():
+ username=session.get('mfa_pending')
+ version=session.get('mfa_version')
+ if not username or not version or staff.validate(DB,username,version) is None: session.clear(); abort(403)
+ if request.method=='POST':
+  if staff.locked(DB,username) or not staff.verify_mfa(DB,username,request.form.get('code','')):
+   staff.failure(DB,username)
+   abort(403)
+  role=staff.validate(DB,username,version)
+  if not role: session.clear(); abort(403)
+  staff.clear_failures(DB,username)
+  session.clear(); session.update(staff=True,username=username,role=role,staff_version=version,csrf=secrets.token_hex(32)); session.permanent=True
+  return redirect('/')
+ return render_template_string(STYLE+"""<h1>Authenticator verification</h1><p>Enter the six-digit code from your authenticator app.</p><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input name=code inputmode=numeric pattern='[0-9]{6}' maxlength=6 required autocomplete=one-time-code><button>Verify</button></form>""")
+@app.route('/staff/mfa',methods=['GET','POST'])
+def staff_mfa():
+ if staff.mfa_required(DB,session['username']): return render_template_string(STYLE+"<h1>Authenticator enabled</h1><p>Two-step sign-in is active on this account.</p><a href='/'>Dashboard</a>")
+ if request.method=='POST':
+  secret=session.get('mfa_enrollment')
+  if not secret: abort(400)
+  try: staff.enable_mfa(DB,session['username'],secret,request.form.get('code',''))
+  except ValueError: abort(400)
+  session.clear()
+  return redirect('/login')
+ secret=session.get('mfa_enrollment')
+ if not secret:
+  secret=totp.generate_secret()
+  session['mfa_enrollment']=secret
+ return render_template_string(STYLE+"""<h1>Set up authenticator</h1><p>Keep this secret private. Add it manually to a TOTP authenticator application. The secret is shown only during enrollment.</p><section><code>{{secret}}</code></section><p>Account: {{username}} · Issuer: Guardian Pathways Demo · 30-second six-digit codes</p><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input name=code pattern='[0-9]{6}' maxlength=6 required placeholder='Six-digit code'><button>Activate and sign out</button></form>""",secret=secret,username=session['username'])
