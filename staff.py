@@ -6,6 +6,7 @@ def initialize(path):
     with ledger.transaction(path) as c:
         c.execute("CREATE TABLE IF NOT EXISTS staff_accounts(username TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('admin','case_manager','finance_officer')), salt TEXT NOT NULL, digest TEXT NOT NULL, version TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)))")
         c.execute('CREATE TABLE IF NOT EXISTS staff_login_limits(username TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)')
+        c.execute('CREATE TABLE IF NOT EXISTS mfa_enrollments(username TEXT PRIMARY KEY, nonce TEXT NOT NULL, secret TEXT NOT NULL, expires INTEGER NOT NULL)')
         columns={r['name'] for r in c.execute('PRAGMA table_info(staff_accounts)')}
         if 'totp_secret' not in columns: c.execute('ALTER TABLE staff_accounts ADD COLUMN totp_secret TEXT')
 def _mfa_column(path):
@@ -104,3 +105,23 @@ def change_password(path,username,old_password,new_password):
         c.execute('UPDATE staff_accounts SET salt=?,digest=?,version=? WHERE username=?',(salt,_digest(new_password,salt),secrets.token_hex(32),username))
         c.execute('DELETE FROM staff_login_limits WHERE username=?',(username,))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff self-service password change: {username}',0))
+
+def begin_mfa_enrollment(path,username,now=None):
+    now=int(time.time()) if now is None else int(now)
+    nonce=secrets.token_urlsafe(24)
+    secret=totp.generate_secret()
+    with ledger.transaction(path) as c:
+        if not c.execute('SELECT 1 FROM staff_accounts WHERE username=? AND disabled=0 AND totp_secret IS NULL',(username,)).fetchone():
+            raise ValueError('MFA already enabled or inactive account')
+        c.execute('INSERT INTO mfa_enrollments(username,nonce,secret,expires) VALUES(?,?,?,?) ON CONFLICT(username) DO UPDATE SET nonce=excluded.nonce,secret=excluded.secret,expires=excluded.expires',(username,nonce,secret,now+600))
+    return nonce,secret
+def pending_mfa_enrollment(path,username,nonce,now=None):
+    now=int(time.time()) if now is None else int(now)
+    with ledger.transaction(path) as c:
+        r=c.execute('SELECT secret FROM mfa_enrollments WHERE username=? AND nonce=? AND expires>?',(username,nonce,now)).fetchone()
+    return r['secret'] if r else None
+def complete_mfa_enrollment(path,username,nonce,code):
+    secret=pending_mfa_enrollment(path,username,nonce)
+    if not secret: raise ValueError('Expired authenticator enrollment')
+    enable_mfa(path,username,secret,code)
+    with ledger.transaction(path) as c: c.execute('DELETE FROM mfa_enrollments WHERE username=?',(username,))
