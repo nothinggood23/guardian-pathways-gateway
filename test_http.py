@@ -28,6 +28,7 @@ class HTTPTests(unittest.TestCase):
         admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
         self.assertEqual(admin.post('/login',data={'csrf':csrf,'username':'admin','password':'demo-test-password'}).status_code,302)
         self.assertEqual(admin.get('/staff').status_code,200)
+        with admin.session_transaction() as sess: csrf=sess['csrf']
         self.assertEqual(admin.post('/staff/disable',data={'csrf':csrf,'username':'caseworker'}).status_code,302)
         worker=self.app.test_client(); csrf=self.csrf(worker,'/login')
         self.assertEqual(worker.post('/login',data={'csrf':csrf,'username':'caseworker','password':'caseworker-password'}).status_code,403)
@@ -42,7 +43,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(c.post('/login',data={'username':'admin','password':'demo-test-password'}).status_code,403)
         token=self.csrf(c,'/login')
         self.assertEqual(c.post('/login',data={'csrf':token,'username':'admin','password':'wrong'}).status_code,403)
-        self.assertEqual(c.post('/login',data={'csrf':token,'password':'demo-test-password'}).status_code,302)
+        self.assertEqual(c.post('/login',data={'csrf':token,'username':'admin','password':'demo-test-password'}).status_code,302)
         for path in ('/','/finance','/case/1'):
             self.assertEqual(c.get(path).status_code,200)
         with c.session_transaction() as s: token=s['csrf']
