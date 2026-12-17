@@ -44,6 +44,26 @@ class HTTPTests(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(client.post('/login',data={'csrf':token,'username':'lockeduser','password':'wrong-password'}).status_code,403)
         self.assertEqual(client.post('/login',data={'csrf':token,'username':'lockeduser','password':'lockeduser-password'}).status_code,403)
+    def test_password_change_and_admin_reset(self):
+        import staff
+        staff.create(os.environ['DATABASE'],'passworduser','passworduser-old','case_manager')
+        client=self.app.test_client()
+        csrf=self.csrf(client,'/login')
+        self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-old'}).status_code,302)
+        self.assertEqual(client.get('/staff/password').status_code,200)
+        with client.session_transaction() as sess: csrf=sess['csrf']
+        self.assertEqual(client.post('/staff/password',data={'csrf':csrf,'old_password':'passworduser-old','new_password':'passworduser-new'}).status_code,302)
+        self.assertEqual(client.get('/').status_code,401)
+        csrf=self.csrf(client,'/login')
+        self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-new'}).status_code,302)
+        admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
+        self.assertEqual(admin.post('/login',data={'csrf':csrf,'username':'admin','password':'demo-test-password'}).status_code,302)
+        with admin.session_transaction() as sess: csrf=sess['csrf']
+        self.assertEqual(admin.post('/staff/reset',data={'csrf':csrf,'username':'passworduser','password':'passworduser-reset'}).status_code,302)
+        self.assertEqual(client.get('/').status_code,401)
+        csrf=self.csrf(client,'/login')
+        self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-new'}).status_code,403)
+        self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-reset'}).status_code,302)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
     def csrf(self,c,path):
