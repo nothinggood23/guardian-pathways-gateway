@@ -1,29 +1,44 @@
 import os,secrets,hmac
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
-import ledger,enrollment,accounts,finance
+import ledger,enrollment,accounts,finance,staff
 app=Flask(__name__)
 app.secret_key=os.environ['SECRET_KEY']
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=os.getenv('HTTPS','1')=='1',MAX_CONTENT_LENGTH=16384,PERMANENT_SESSION_LIFETIME=1800)
 DB=os.getenv('DATABASE','integrated-demo.db')
-ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB)
+ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB); staff.initialize(DB)
 STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:#101827;color:#eee;font:16px system-ui;max-width:1000px;margin:auto;padding:20px}h1,h2,a{color:#d4b77d}section{background:#202b3d;padding:18px;border-radius:12px;margin:16px 0}input,select,button{padding:10px;margin:6px;max-width:90%}button{background:#d4b77d;border:0;border-radius:6px}article{padding:10px;border-bottom:1px solid #526074}</style>"""
 @app.before_request
 def guard():
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
  if request.endpoint in ('login','participant_login','static'): return
  if request.endpoint in ('participant_home','logout') and session.get('participant'): return
- if not session.get('staff'): abort(403) if session.get('participant') else abort(401)
+ if session.get('staff'):
+  role=staff.validate(DB,session.get('username'),session.get('staff_version'))
+  if not role: session.clear(); abort(401)
+  if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
+  if request.endpoint in ('enroll','profile','credentials') and role not in ('admin','case_manager'): abort(403)
+  if request.endpoint in ('staff_admin','staff_disable') and role!='admin': abort(403)
+ else: abort(403) if session.get('participant') else abort(401)
 @app.after_request
 def headers(r):
  r.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
 def login():
  if request.method=='POST':
-  if not check_password_hash(os.environ['ADMIN_PASSWORD_HASH'],request.form.get('password','')): abort(403)
-  session.clear(); session.update(staff=True,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
+  username=request.form.get('username','')
+  password=request.form.get('password','')
+  auth=staff.authenticate(DB,username,password)
+  if not auth and username==os.getenv('ADMIN_USERNAME','admin') and check_password_hash(os.environ['ADMIN_PASSWORD_HASH'],password):
+   with ledger.transaction(DB) as c: count=c.execute('SELECT COUNT(*) FROM staff_accounts').fetchone()[0]
+   if count==0:
+    staff.create(DB,username,password,'admin')
+    auth=staff.authenticate(DB,username,password)
+  if not auth: abort(403)
+  role,version=auth
+  session.clear(); session.update(staff=True,username=username,role=role,staff_version=version,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
  session.setdefault('csrf',secrets.token_hex(32))
- return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><input type=password name=password required><button>Sign in</button></form>')
+ return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><input name=username required placeholder=Username><input type=password name=password required><button>Sign in</button></form>')
 @app.post('/logout')
 def logout():
  session.clear(); return redirect('/login')
