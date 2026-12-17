@@ -8,6 +8,8 @@ class HTTPTests(unittest.TestCase):
         os.environ.update(SECRET_KEY='test-only-secret', ADMIN_PASSWORD_HASH=generate_password_hash('demo-test-password'), DATABASE=cls.tmp.name+'/test.db', HTTPS='0')
         from app import app
         cls.app=app
+        import staff
+        staff.create(os.environ['DATABASE'],'admin','demo-test-password','admin')
         app.config['TESTING']=True
     def test_role_boundaries(self):
         import staff
