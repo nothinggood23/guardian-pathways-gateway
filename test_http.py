@@ -64,6 +64,25 @@ class HTTPTests(unittest.TestCase):
         csrf=self.csrf(client,'/login')
         self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-new'}).status_code,403)
         self.assertEqual(client.post('/login',data={'csrf':csrf,'username':'passworduser','password':'passworduser-reset'}).status_code,302)
+    def test_staff_mfa_challenge(self):
+        import staff,totp
+        staff.create(os.environ['DATABASE'],'mfauser','mfauser-password','case_manager')
+        c=self.app.test_client()
+        csrf=self.csrf(c,'/login')
+        self.assertEqual(c.post('/login',data={'csrf':csrf,'username':'mfauser','password':'mfauser-password'}).status_code,302)
+        self.assertEqual(c.get('/staff/mfa').status_code,200)
+        with c.session_transaction() as sess:
+            secret=sess['mfa_enrollment']
+            csrf=sess['csrf']
+        self.assertEqual(c.post('/staff/mfa',data={'csrf':csrf,'code':totp.code(secret)}).status_code,302)
+        self.assertEqual(c.get('/').status_code,401)
+        csrf=self.csrf(c,'/login')
+        self.assertEqual(c.post('/login',data={'csrf':csrf,'username':'mfauser','password':'mfauser-password'}).status_code,302)
+        self.assertEqual(c.get('/').status_code,401)
+        self.assertEqual(c.get('/login/mfa').status_code,200)
+        with c.session_transaction() as sess: csrf=sess['csrf']
+        self.assertEqual(c.post('/login/mfa',data={'csrf':csrf,'code':totp.code(secret)}).status_code,302)
+        self.assertEqual(c.get('/').status_code,200)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
     def csrf(self,c,path):
