@@ -28,3 +28,7 @@ GitHub Actions workflow: [Verify demo application](../../actions/workflows/verif
 ## Notes
 
 The repository import preserves the v2.5 backend modules and regression tests. `app.py` has been consolidated for repository import and **requires HTTP/runtime verification**. The shared staff login is a prototype; individual staff identities, RBAC, rate limiting, MFA, migrations, and deployment hardening are not yet implemented.
+
+## Staff security
+
+Individual staff accounts and RBAC are implemented. Staff login attempts are limited to five failures per username within a 15-minute window, followed by a 15-minute lockout. MFA, network-level rate limiting, migrations, and production deployment hardening remain outstanding.
