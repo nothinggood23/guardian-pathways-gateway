@@ -17,7 +17,7 @@ GitHub Actions [run #80](https://github.com/nothinggood23/guardian-pathways-gate
 ## Conditions remaining before final demo sign-off
 
 1. **Complete:** post-redaction CI run passed and desktop/mobile MFA screenshots were inspected for redaction.
-2. Confirm manual keyboard-only navigation, accessible names, contrast, and zoom on desktop/mobile.
+2. **Partial (automated):** [run #90](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50035102179) passed Chromium checks for form accessible names and keyboard focus on desktop/mobile. Manual keyboard-only navigation, contrast, zoom, and comprehensive accessibility audit remain open.
 3. **Complete (automated):** GitHub Actions [run #83](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50034606781) passed the SQLite backup/restore integrity drill on fictional browser-test data. A separate operator disaster-recovery rehearsal remains out of scope.
 4. Confirm installation instructions on a separate machine and document rollback procedures.
 5. Decide whether to improve desktop content width and navigation presentation.
@@ -26,4 +26,8 @@ GitHub Actions [run #80](https://github.com/nothinggood23/guardian-pathways-gate
 
 No live financial transfers, government affiliation, actual probation operations, real participant records, public deployment approval, formal penetration test, regulatory compliance certification, or production identity/recovery controls. **Do not deploy to handle real-world sensitive information.**
 
-**Estimated demo progress:** 92% at the time of this report; this percentage is a project-management estimate, not a test-derived metric.
+**Estimated demo progress:** 97% as of run #90; this percentage is a project-management estimate, not a test-derived metric.
+
+## Accessibility regression resolved — verified
+
+GitHub Actions [run #90](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50035102179) passed both `test` and `browser` jobs on commit `0e3efd20258b9f42ca3ed7ee4982269202de1fa0`. Unit tests, Docker build, HTTP smoke test, Chromium desktop/mobile acceptance, basic accessible-name and keyboard-focus assertions, backup/restore drill, and screenshot upload all succeeded. This does not certify WCAG conformance.
