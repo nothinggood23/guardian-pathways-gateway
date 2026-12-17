@@ -9,6 +9,7 @@ def initialize(path):
         c.execute('CREATE TABLE IF NOT EXISTS mfa_enrollments(username TEXT PRIMARY KEY, nonce TEXT NOT NULL, secret TEXT NOT NULL, expires INTEGER NOT NULL)')
         columns={r['name'] for r in c.execute('PRAGMA table_info(staff_accounts)')}
         if 'totp_secret' not in columns: c.execute('ALTER TABLE staff_accounts ADD COLUMN totp_secret TEXT')
+        if 'totp_last_step' not in columns: c.execute('ALTER TABLE staff_accounts ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT -1')
 def _mfa_column(path):
     with ledger.transaction(path) as c:
         columns={r['name'] for r in c.execute('PRAGMA table_info(staff_accounts)')}
@@ -20,7 +21,7 @@ def enable_mfa(path,username,secret,verification_code):
     with ledger.transaction(path) as c:
         if not c.execute('SELECT 1 FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone():
             raise ValueError('Unknown staff')
-        c.execute('UPDATE staff_accounts SET totp_secret=?,version=? WHERE username=?',(secret,secrets.token_hex(32),username))
+        c.execute('UPDATE staff_accounts SET totp_secret=?,totp_last_step=-1,version=? WHERE username=?',(secret,secrets.token_hex(32),username))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff MFA enabled: {username}',0))
 def mfa_required(path,username):
     with ledger.transaction(path) as c:
@@ -30,6 +31,20 @@ def verify_mfa(path,username,value):
     with ledger.transaction(path) as c:
         r=c.execute('SELECT totp_secret FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone()
     return bool(r and r['totp_secret'] and totp.verify(r['totp_secret'],value))
+def consume_mfa(path,username,value,now=None):
+    """Atomically accept each authenticator time step at most once."""
+    if not isinstance(value,str) or len(value)!=6 or not value.isascii() or not value.isdecimal():
+        return False
+    now=int(time.time()) if now is None else int(now)
+    with ledger.transaction(path) as c:
+        r=c.execute('SELECT totp_secret,totp_last_step FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone()
+        if not r or not r['totp_secret']: return False
+        for step in (now//30-1,now//30,now//30+1):
+            if step<=r['totp_last_step'] or step<0: continue
+            if hmac.compare_digest(totp.code(r['totp_secret'],step*30),value):
+                c.execute('UPDATE staff_accounts SET totp_last_step=? WHERE username=?',(step,username))
+                return True
+    return False
 def _digest(password,salt):
     return hashlib.scrypt(password.encode('utf-8'),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 def create(path,username,password,role,actor='system'):
