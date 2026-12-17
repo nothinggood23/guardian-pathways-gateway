@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -69,6 +71,23 @@ jobs:
             -v "$PWD/recovery_rollback_drill.py:/tmp/recovery_rollback_drill.py:ro" \
             --entrypoint python guardian-demo \
             /tmp/recovery_rollback_drill.py /data/integrated-demo.db
+          # Build an earlier known-good release from its immutable commit,
+          # then boot it with the same disposable volume to rehearse rollback.
+          mkdir -p "$RUNNER_TEMP/guardian-previous"
+          git archive c15f340435d8979eeb8bc2f4e01dcdd0a3d43c25 | tar -x -C "$RUNNER_TEMP/guardian-previous"
+          docker build -t guardian-demo-previous "$RUNNER_TEMP/guardian-previous"
+          docker run -d --name guardian-rollback -p 127.0.0.1:18001:8000 \
+            -v guardian-ci-restart:/data \
+            -e SECRET_KEY=ci-only-secret-do-not-use-in-production \
+            -e ADMIN_PASSWORD_HASH=ci-placeholder -e HTTPS=0 guardian-demo-previous
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18001/health || true)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200" || { docker logs guardian-rollback; exit 1; }
+          docker exec guardian-rollback python -c "import sqlite3; c=sqlite3.connect('/data/integrated-demo.db'); assert c.execute('SELECT status FROM cases WHERE agreement=?', ('DEMO-987654',)).fetchone()[0] == 'Active'"
+          docker rm -f guardian-rollback
           docker volume rm guardian-ci-restart
 
   browser:
