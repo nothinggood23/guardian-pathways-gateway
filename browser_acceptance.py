@@ -32,6 +32,25 @@ with sync_playwright() as p:
             page.goto(BASE+route)
             assert page.get_by_role("heading",name=heading).is_visible()
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
+        # Exercise administrator account creation and role-based navigation.
+        page.goto(BASE+"/staff")
+        page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=username]").fill("browser_case_manager_"+label)
+        page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=password]").fill("case-manager-test-password")
+        page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("select[name=role]").select_option("case_manager")
+        page.get_by_role("button",name="Create",exact=True).click()
+        assert ("browser_case_manager_"+label) in page.locator("body").inner_text()
+        page.screenshot(path=str(OUT/f"{label}-staff-created.png"),full_page=True)
+        # Clear administrator session; case managers must not access staff admin or finance.
+        page.context.clear_cookies()
+        page.goto(BASE+"/login")
+        page.locator("input[name=username]").fill("browser_case_manager_"+label)
+        page.locator("input[name=password]").fill("case-manager-test-password")
+        page.get_by_role("button",name="Sign in").click()
+        page.wait_for_url(BASE+"/")
+        assert page.get_by_role("heading",name="Case management").is_visible()
+        assert page.goto(BASE+"/staff").status==403
+        assert page.goto(BASE+"/finance").status==403
+        page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
         assert not errors,errors
         page.close()
     browser.close()
