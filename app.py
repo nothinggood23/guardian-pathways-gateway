@@ -30,9 +30,12 @@ def guard():
   if request.endpoint in ('enroll','profile','credentials') and role not in ('admin','case_manager'): abort(403)
   if request.endpoint in ('staff_admin','staff_disable','staff_reset') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
+@app.get('/health')
+def health():
+ return {'status':'ok','service':'guardian-pathways-demo'}
 @app.after_request
 def headers(r):
- r.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
+ r.headers.update({'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
 def login():
  if request.method=='POST':
