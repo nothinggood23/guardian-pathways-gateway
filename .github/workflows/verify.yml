@@ -33,3 +33,43 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/)" = "401"
           curl -fsS http://127.0.0.1:18000/health | grep -q '"status":"ok"'
           docker rm -f guardian-ci
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Start isolated demo server
+        run: |
+          export SECRET_KEY=ci-browser-secret-not-for-production
+          export ADMIN_USERNAME=admin
+          export ADMIN_PASSWORD_HASH="$(python -c 'from werkzeug.security import generate_password_hash; print(generate_password_hash("browser-test-password"))')"
+          export DATABASE="$RUNNER_TEMP/browser-demo.sqlite"
+          export HTTPS=0
+          gunicorn --workers 1 --bind 127.0.0.1:18000 app:app > "$RUNNER_TEMP/browser-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/browser-server.pid"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:18000/health && break
+            sleep 1
+          done
+      - name: Exercise Chromium desktop and mobile views
+        run: python browser_acceptance.py
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-browser-screenshots
+          path: browser-artifacts/
+          if-no-files-found: ignore
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-browser-server-log
+          path: ${{ runner.temp }}/browser-server.log
+          if-no-files-found: ignore
