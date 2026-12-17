@@ -116,6 +116,13 @@ with sync_playwright() as p:
                 response=page.goto(BASE+route)
                 if response.status != 200:
                     continue
+                metadata=page.evaluate("""() => ({
+                    url: location.href, title: document.title,
+                    lang: document.documentElement.lang,
+                    html: document.documentElement.outerHTML.slice(0,400)
+                })""")
+                assert metadata["title"] and metadata["lang"], (
+                    f"Missing document metadata on {route}: {metadata}")
                 page.add_script_tag(path=axe_script)
                 audit=page.evaluate("""async () => await axe.run(document, {
                     runOnly: {type:'tag', values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
