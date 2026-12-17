@@ -75,8 +75,11 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(c.post('/login',data={'csrf':csrf,'username':'mfauser','password':'mfauser-password'}).status_code,302)
         self.assertEqual(c.get('/staff/mfa').status_code,200)
         with c.session_transaction() as sess:
-            secret=sess['mfa_enrollment']
+            nonce=sess['mfa_enrollment']
             csrf=sess['csrf']
+        secret=staff.pending_mfa_enrollment(os.environ['DATABASE'],'mfauser',nonce)
+        self.assertEqual(len(secret),32)
+        self.assertNotEqual(secret,nonce)
         self.assertEqual(c.post('/staff/mfa',data={'csrf':csrf,'code':totp.code(secret)}).status_code,302)
         self.assertEqual(c.get('/').status_code,401)
         csrf=self.csrf(c,'/login')
