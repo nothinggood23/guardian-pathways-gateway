@@ -39,3 +39,16 @@ For local HTTP testing only, `HTTPS=0` permits the session cookie to work withou
 ## Known blockers for real-world use
 
 No production identity provider, mandatory MFA, secure MFA recovery, application-level encryption for authenticator secrets, network-level rate limiting, formal database migration framework, real backup/restore drill, penetration test, or regulatory/privacy review. Do not treat a passing CI build as production authorization.
+
+## Disposable-data backup and rollback rehearsal
+
+For the fictional local demo only, stop the application before restoring a database. Never overwrite a live database while Gunicorn or another process has it open.
+
+1. Create a fresh Docker volume or a dedicated disposable SQLite database. Do not use real records.
+2. Start the demo and create a fictional case; verify it is visible. Stop the demo.
+3. Make a consistent backup using SQLite's online backup API (or `sqlite3 .backup`), not an uncoordinated copy of a live WAL database.
+4. Run `python backup_restore_drill.py /path/to/disposable.sqlite`. It checks integrity and verifies a separate restored copy matches the source records.
+5. To rehearse rollback, preserve the current disposable database, replace it while the app is stopped with the verified backup, restart the same app version, and confirm fictional case, audit history, and health endpoint.
+6. For a failed new release, stop the container, restore the previous tested image and its matching database backup, then repeat the smoke and role-permission checks. Keep the failed database copy for diagnosis.
+
+**Important:** The automated drill proves SQLite snapshot/restore consistency for fictional CI data, not operator recovery time, host-level disaster recovery, production backups, schema migration reversibility, or multi-instance deployment.
