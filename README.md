@@ -27,18 +27,18 @@ GitHub Actions workflow: [Verify demo application](../../actions/workflows/verif
 
 ## Notes
 
-The repository import preserves the v2.5 backend modules and regression tests. `app.py` has been consolidated for repository import and **requires HTTP/runtime verification**. The shared staff login is a prototype; individual staff identities, RBAC, rate limiting, MFA, migrations, and deployment hardening are not yet implemented.
+The repository import preserves the v2.5 backend modules and regression tests. `app.py` has been consolidated for repository import and **requires HTTP/runtime verification**. Individual staff identities, role-based permissions, account lockouts, and optional TOTP MFA are implemented. This remains a non-production demonstration; data migrations and deployment hardening are incomplete.
 
 ## Staff security
 
-Individual staff accounts and RBAC are implemented. Staff login attempts are limited to five failures per username within a 15-minute window, followed by a 15-minute lockout. MFA, network-level rate limiting, migrations, and production deployment hardening remain outstanding.
+Individual staff accounts and RBAC are implemented. Staff login attempts are limited to five failures per username within a 15-minute window, followed by a 15-minute lockout. Mandatory MFA, network-level rate limiting, migrations, and production deployment hardening remain outstanding.
 
 ## Staff password management
 
-Authenticated staff can change their password at `/staff/password`. Administrators can reset another active staff member's password from `/staff`. Both operations rotate the stored session version to invalidate existing logins and record an audit event. Administrators must deliver temporary passwords securely outside the demo application. These controls are **not** a substitute for MFA, managed identity, account recovery verification, or production security review.
+Authenticated staff can change their password at `/staff/password`. Administrators can reset another active staff member's password from `/staff`. Both operations rotate the stored session version to invalidate existing logins and record an audit event. Administrators must deliver temporary passwords securely outside the demo application. These controls are **not** a substitute for managed identity, verified account recovery, or production security review.
 
 ## Optional staff authenticator (TOTP)
 
 Staff can visit `/staff/mfa` after login, enter the displayed 32-character Base32 secret into a compatible authenticator app, and confirm a six-digit code. Enabling MFA revokes prior sessions. Subsequent logins require password plus authenticator code. Repeated incorrect codes use the staff lockout counter.
 
-**Limitations:** MFA is currently opt-in rather than enforced. Secrets are stored in the local SQLite database without application-level encryption. No recovery codes, administrator recovery workflow, trusted-device controls, or production identity provider are provided. Protect database backups and do not use this prototype for real participant records.
+**Limitations:** MFA is currently opt-in rather than enforced. Enrollment secrets remain server-side behind a ten-minute nonce; active TOTP secrets are stored in SQLite without application-level encryption. No recovery codes, administrator recovery workflow, trusted-device controls, or production identity provider are provided. Protect database backups and do not use this prototype for real participant records.
