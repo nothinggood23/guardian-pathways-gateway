@@ -35,6 +35,10 @@ def health():
  return {'status':'ok','service':'guardian-pathways-demo'}
 @app.after_request
 def headers(r):
+ if r.mimetype=='text/html' and not r.is_streamed:
+  fragment=r.get_data(as_text=True)
+  title='Guardian Pathways Demo'
+  r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+fragment+"</body></html>")
  r.headers.update({'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
 def login():
