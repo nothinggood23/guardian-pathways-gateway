@@ -51,6 +51,17 @@ with sync_playwright() as p:
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
         page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
+        # Case manager can create a fictional enrollment and inspect its profile.
+        page.goto(BASE+"/")
+        page.locator("form[action='/enroll'] input[name=number]").fill("71" if label=="desktop" else "72")
+        page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
+        page.get_by_role("button",name="Add fictional case").click()
+        assert page.get_by_role("heading",name="Case management").is_visible()
+        case_link=page.locator("section a[href^='/case/']").last
+        case_link.click()
+        assert page.get_by_role("heading").count()>=1
+        page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
+
         assert not errors,errors
         page.close()
     browser.close()
