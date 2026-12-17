@@ -129,7 +129,7 @@ with sync_playwright() as p:
                 })""")
                 failures=[{"id":v["id"],"impact":v["impact"],"nodes":len(v["nodes"])}
                           for v in audit["violations"] if v["impact"] in ("critical","serious")]
-                assert not failures, f"axe accessibility violations at {route}: {failures}"
+                assert not failures, f"axe accessibility violations at {route}: {failures}; metadata={metadata}"
         assert not errors,errors
         context.close()
     browser.close()
