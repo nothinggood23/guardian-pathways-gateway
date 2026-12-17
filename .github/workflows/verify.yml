@@ -31,4 +31,5 @@ jobs:
           done
           test "$code" = "200" || { docker logs guardian-ci; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/)" = "401"
+          test "$(curl -s http://127.0.0.1:18000/health | python -c 'import json,sys; print(json.load(sys.stdin)[\"status\"])')" = "ok"
           docker rm -f guardian-ci
