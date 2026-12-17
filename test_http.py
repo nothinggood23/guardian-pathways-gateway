@@ -9,6 +9,26 @@ class HTTPTests(unittest.TestCase):
         from app import app
         cls.app=app
         app.config['TESTING']=True
+    def test_role_boundaries(self):
+        import staff
+        staff.create(os.environ['DATABASE'],'caseworker','caseworker-password','case_manager')
+        staff.create(os.environ['DATABASE'],'financeuser','finance-user-password','finance_officer')
+        for username,password,allowed,denied in [
+            ('caseworker','caseworker-password','/case/1','/finance'),
+            ('financeuser','finance-user-password','/finance','/case/1')
+        ]:
+            c=self.app.test_client()
+            csrf=self.csrf(c,'/login')
+            self.assertEqual(c.post('/login',data={'csrf':csrf,'username':username,'password':password}).status_code,302)
+            self.assertEqual(c.get(allowed).status_code,200)
+            self.assertEqual(c.get(denied).status_code,403)
+            self.assertEqual(c.get('/staff').status_code,403)
+        admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
+        self.assertEqual(admin.post('/login',data={'csrf':csrf,'username':'admin','password':'demo-test-password'}).status_code,302)
+        self.assertEqual(admin.get('/staff').status_code,200)
+        self.assertEqual(admin.post('/staff/disable',data={'csrf':csrf,'username':'caseworker'}).status_code,302)
+        worker=self.app.test_client(); csrf=self.csrf(worker,'/login')
+        self.assertEqual(worker.post('/login',data={'csrf':csrf,'username':'caseworker','password':'caseworker-password'}).status_code,403)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
     def csrf(self,c,path):
