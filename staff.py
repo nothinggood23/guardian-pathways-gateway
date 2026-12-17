@@ -6,6 +6,29 @@ def initialize(path):
     with ledger.transaction(path) as c:
         c.execute("CREATE TABLE IF NOT EXISTS staff_accounts(username TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('admin','case_manager','finance_officer')), salt TEXT NOT NULL, digest TEXT NOT NULL, version TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)))")
         c.execute('CREATE TABLE IF NOT EXISTS staff_login_limits(username TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)')
+        columns={r['name'] for r in c.execute('PRAGMA table_info(staff_accounts)')}
+        if 'totp_secret' not in columns: c.execute('ALTER TABLE staff_accounts ADD COLUMN totp_secret TEXT')
+def _mfa_column(path):
+    with ledger.transaction(path) as c:
+        columns={r['name'] for r in c.execute('PRAGMA table_info(staff_accounts)')}
+        if 'totp_secret' not in columns:
+            c.execute('ALTER TABLE staff_accounts ADD COLUMN totp_secret TEXT')
+def enable_mfa(path,username,secret,verification_code):
+    if not totp.verify(secret,verification_code):
+        raise ValueError('Invalid authenticator code')
+    with ledger.transaction(path) as c:
+        if not c.execute('SELECT 1 FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone():
+            raise ValueError('Unknown staff')
+        c.execute('UPDATE staff_accounts SET totp_secret=?,version=? WHERE username=?',(secret,secrets.token_hex(32),username))
+        c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff MFA enabled: {username}',0))
+def mfa_required(path,username):
+    with ledger.transaction(path) as c:
+        r=c.execute('SELECT totp_secret FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone()
+        return bool(r and r['totp_secret'])
+def verify_mfa(path,username,value):
+    with ledger.transaction(path) as c:
+        r=c.execute('SELECT totp_secret FROM staff_accounts WHERE username=? AND disabled=0',(username,)).fetchone()
+    return bool(r and r['totp_secret'] and totp.verify(r['totp_secret'],value))
 def _digest(password,salt):
     return hashlib.scrypt(password.encode('utf-8'),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 def create(path,username,password,role,actor='system'):
