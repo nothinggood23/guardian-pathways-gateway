@@ -29,12 +29,15 @@ def login():
   username=request.form.get('username','')
   password=request.form.get('password','')
   auth=staff.authenticate(DB,username,password)
-  if not auth and username==os.getenv('ADMIN_USERNAME','admin') and check_password_hash(os.environ['ADMIN_PASSWORD_HASH'],password):
+  if not auth and not staff.locked(DB,username) and username==os.getenv('ADMIN_USERNAME','admin') and check_password_hash(os.environ['ADMIN_PASSWORD_HASH'],password):
    with ledger.transaction(DB) as c: count=c.execute('SELECT COUNT(*) FROM staff_accounts').fetchone()[0]
    if count==0:
     staff.create(DB,username,password,'admin')
     auth=staff.authenticate(DB,username,password)
-  if not auth: abort(403)
+  if not auth:
+   staff.failure(DB,username)
+   abort(403)
+  staff.clear_failures(DB,username)
   role,version=auth
   session.clear(); session.update(staff=True,username=username,role=role,staff_version=version,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
  session.setdefault('csrf',secrets.token_hex(32))
