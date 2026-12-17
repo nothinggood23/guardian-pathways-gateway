@@ -194,14 +194,15 @@ def mfa_challenge():
 def staff_mfa():
  if staff.mfa_required(DB,session['username']): return render_template_string(STYLE+"<h1>Authenticator enabled</h1><p>Two-step sign-in is active on this account.</p><a href='/'>Dashboard</a>")
  if request.method=='POST':
-  secret=session.get('mfa_enrollment')
-  if not secret: abort(400)
-  try: staff.enable_mfa(DB,session['username'],secret,request.form.get('code',''))
+  nonce=session.get('mfa_enrollment')
+  if not nonce: abort(400)
+  try: staff.complete_mfa_enrollment(DB,session['username'],nonce,request.form.get('code',''))
   except ValueError: abort(400)
   session.clear()
   return redirect('/login')
- secret=session.get('mfa_enrollment')
+ nonce=session.get('mfa_enrollment')
+ secret=staff.pending_mfa_enrollment(DB,session['username'],nonce) if nonce else None
  if not secret:
-  secret=totp.generate_secret()
-  session['mfa_enrollment']=secret
+  nonce,secret=staff.begin_mfa_enrollment(DB,session['username'])
+  session['mfa_enrollment']=nonce
  return render_template_string(STYLE+"""<h1>Set up authenticator</h1><p>Keep this secret private. Add it manually to a TOTP authenticator application. The secret is shown only during enrollment.</p><section><code>{{secret}}</code></section><p>Account: {{username}} · Issuer: Guardian Pathways Demo · 30-second six-digit codes</p><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input name=code pattern='[0-9]{6}' maxlength=6 required placeholder='Six-digit code'><button>Activate and sign out</button></form>""",secret=secret,username=session['username'])
