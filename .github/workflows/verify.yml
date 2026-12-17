@@ -135,3 +135,49 @@ jobs:
           name: guardian-browser-server-log
           path: ${{ runner.temp }}/browser-server.log
           if-no-files-found: ignore
+
+  isolated-host:
+    # A distinct clean GitHub-hosted VM; not a customer-operated production host.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build current and pinned previous release on clean VM
+        run: |
+          docker build -t guardian-host-current .
+          mkdir -p "$RUNNER_TEMP/guardian-previous"
+          git archive c15f340435d8979eeb8bc2f4e01dcdd0a3d43c25 | tar -x -C "$RUNNER_TEMP/guardian-previous"
+          docker build -t guardian-host-previous "$RUNNER_TEMP/guardian-previous"
+      - name: Verify fresh-host deployment and rollback with disposable records
+        run: |
+          set -eu
+          trap 'docker rm -f guardian-host-app >/dev/null 2>&1 || true; docker volume rm guardian-host-data >/dev/null 2>&1 || true' EXIT
+          docker volume create guardian-host-data
+          start() {
+            docker run -d --name guardian-host-app -p 127.0.0.1:18002:8000 \
+              -v guardian-host-data:/data \
+              -e SECRET_KEY=ci-isolated-host-only \
+              -e ADMIN_PASSWORD_HASH=ci-placeholder -e HTTPS=0 "$1"
+            for i in $(seq 1 40); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18002/health || true)
+              if [ "$code" = "200" ]; then break; fi
+              sleep 1
+            done
+            test "$code" = "200" || { docker logs guardian-host-app; exit 1; }
+            test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18002/)" = "401"
+          }
+          verify() {
+            docker exec guardian-host-app python -c "import sqlite3; c=sqlite3.connect('/data/integrated-demo.db'); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert c.execute('SELECT status FROM cases WHERE agreement=?', ('DEMO-654321',)).fetchone()[0]=='Active'; assert c.execute('SELECT count(*) FROM requirements WHERE case_id=(SELECT id FROM cases WHERE agreement=?)', ('DEMO-654321',)).fetchone()[0]==3"
+          }
+          start guardian-host-current
+          docker exec guardian-host-app python -c "import enrollment; enrollment.create('/data/integrated-demo.db', 654321, 'Active')"
+          verify
+          docker rm -f guardian-host-app
+          start guardian-host-previous
+          verify
+          docker rm -f guardian-host-app
+          start guardian-host-current
+          verify
+          echo "PASS: clean VM current -> previous -> current; fictional data intact"
