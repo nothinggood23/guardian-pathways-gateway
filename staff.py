@@ -1,10 +1,11 @@
 """Fictional staff identities and least-privilege role assignments."""
-import hashlib,hmac,secrets
+import hashlib,hmac,secrets,time
 import ledger
 ROLES=('admin','case_manager','finance_officer')
 def initialize(path):
     with ledger.transaction(path) as c:
         c.execute("CREATE TABLE IF NOT EXISTS staff_accounts(username TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('admin','case_manager','finance_officer')), salt TEXT NOT NULL, digest TEXT NOT NULL, version TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)))")
+        c.execute('CREATE TABLE IF NOT EXISTS staff_login_limits(username TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)')
 def _digest(password,salt):
     return hashlib.scrypt(password.encode('utf-8'),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 def create(path,username,password,role,actor='system'):
@@ -13,8 +14,26 @@ def create(path,username,password,role,actor='system'):
     with ledger.transaction(path) as c:
         c.execute('INSERT INTO staff_accounts(username,role,salt,digest,version) VALUES(?,?,?,?,?)',(username,role,salt,_digest(password,salt),secrets.token_hex(32)))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff create by {actor}: {username} ({role})',0))
+def locked(path,username,now=None):
+    now=int(time.time()) if now is None else int(now)
+    with ledger.transaction(path) as c:
+        row=c.execute('SELECT locked_until FROM staff_login_limits WHERE username=?',(username,)).fetchone()
+        return bool(row and row['locked_until']>now)
+def failure(path,username,now=None):
+    if not isinstance(username,str) or not 3<=len(username)<=48: return
+    now=int(time.time()) if now is None else int(now)
+    with ledger.transaction(path) as c:
+        row=c.execute('SELECT failures,window_start,locked_until FROM staff_login_limits WHERE username=?',(username,)).fetchone()
+        if row and row['locked_until']>now: return
+        count=row['failures']+1 if row and now-row['window_start']<900 else 1
+        start=row['window_start'] if row and now-row['window_start']<900 else now
+        until=now+900 if count>=5 else 0
+        c.execute('INSERT INTO staff_login_limits(username,failures,window_start,locked_until) VALUES(?,?,?,?) ON CONFLICT(username) DO UPDATE SET failures=excluded.failures,window_start=excluded.window_start,locked_until=excluded.locked_until',(username,count,start,until))
+def clear_failures(path,username):
+    with ledger.transaction(path) as c: c.execute('DELETE FROM staff_login_limits WHERE username=?',(username,))
 def authenticate(path,username,password):
     if not isinstance(username,str) or not isinstance(password,str) or len(password)>128: return None
+    if locked(path,username): return None
     with ledger.transaction(path) as c:
         r=c.execute('SELECT * FROM staff_accounts WHERE username=?',(username,)).fetchone()
     salt=r['salt'] if r else '00'*16
