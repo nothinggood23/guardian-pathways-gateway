@@ -7,7 +7,17 @@ app.secret_key=os.environ['SECRET_KEY']
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=os.getenv('HTTPS','1')=='1',MAX_CONTENT_LENGTH=16384,PERMANENT_SESSION_LIFETIME=1800)
 DB=os.getenv('DATABASE','integrated-demo.db')
 ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB); staff.initialize(DB)
-STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:#101827;color:#eee;font:16px system-ui;max-width:1000px;margin:auto;padding:20px}h1,h2,a{color:#d4b77d}section{background:#202b3d;padding:18px;border-radius:12px;margin:16px 0}input,select,button{padding:10px;margin:6px;max-width:90%}button{background:#d4b77d;border:0;border-radius:6px}article{padding:10px;border-bottom:1px solid #526074}</style>"""
+STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content=dark><style>
+:root{--bg:#0b1220;--panel:#17243a;--line:#35455e;--ink:#f2f5fa;--muted:#b3c1d4;--gold:#e3bf7d}
+*{box-sizing:border-box}body{background:radial-gradient(circle at top right,#1c3350 0%,var(--bg) 48%);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;max-width:1120px;min-height:100vh;margin:auto;padding:clamp(16px,4vw,42px)}
+h1{font-size:clamp(1.75rem,4vw,2.6rem);letter-spacing:-.035em;margin:14px 0}h2{font-size:1.15rem;margin:0 0 12px}h1,h2,a{color:var(--gold)}a{text-underline-offset:4px}a:hover{color:#ffe4b0}
+section{background:linear-gradient(135deg,#1b2b44,var(--panel));border:1px solid var(--line);padding:clamp(16px,3vw,26px);border-radius:16px;margin:18px 0;box-shadow:0 8px 30px #0002}
+input,select,button{font:inherit;padding:11px 14px;margin:5px 5px 5px 0;max-width:100%;border-radius:9px}input,select{background:#0f1c30;border:1px solid #566784;color:var(--ink);min-height:45px}input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #8cc7ff;outline-offset:2px}
+button{background:var(--gold);color:#192235;border:0;font-weight:700;min-height:44px;cursor:pointer}button:hover{background:#f5d69c}button:active{transform:translateY(1px)}article{padding:13px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}article:last-child{border:0}
+form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{background:#b78b46;color:#08101c}
+@media(max-width:600px){body{padding:16px}section{padding:17px;border-radius:13px}form input,form select{width:100%;margin:5px 0}form button{width:100%;margin:7px 0}article form{margin-top:10px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+</style>"""
 @app.before_request
 def guard():
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
