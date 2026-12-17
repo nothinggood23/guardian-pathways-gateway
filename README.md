@@ -32,3 +32,7 @@ The repository import preserves the v2.5 backend modules and regression tests. `
 ## Staff security
 
 Individual staff accounts and RBAC are implemented. Staff login attempts are limited to five failures per username within a 15-minute window, followed by a 15-minute lockout. MFA, network-level rate limiting, migrations, and production deployment hardening remain outstanding.
+
+## Staff password management
+
+Authenticated staff can change their password at `/staff/password`. Administrators can reset another active staff member's password from `/staff`. Both operations rotate the stored session version to invalidate existing logins and record an audit event. Administrators must deliver temporary passwords securely outside the demo application. These controls are **not** a substitute for MFA, managed identity, account recovery verification, or production security review.
