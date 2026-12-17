@@ -18,7 +18,7 @@ GitHub Actions [run #80](https://github.com/nothinggood23/guardian-pathways-gate
 
 1. **Complete:** post-redaction CI run passed and desktop/mobile MFA screenshots were inspected for redaction.
 2. Confirm manual keyboard-only navigation, accessible names, contrast, and zoom on desktop/mobile.
-3. Run backup/restore rehearsal on disposable SQLite data and verify transaction/history integrity.
+3. **Complete (automated):** GitHub Actions [run #83](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50034606781) passed the SQLite backup/restore integrity drill on fictional browser-test data. A separate operator disaster-recovery rehearsal remains out of scope.
 4. Confirm installation instructions on a separate machine and document rollback procedures.
 5. Decide whether to improve desktop content width and navigation presentation.
 
