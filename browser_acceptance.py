@@ -109,7 +109,7 @@ with sync_playwright() as p:
         assert focused["tag"] in ("INPUT","BUTTON","A"), focused
         assert focused["outlineStyle"] != "none" and focused["outlineWidth"] != "0px", (
             f"Keyboard focus indicator missing: {focused}")
-        # Automated WCAG 2.1 A/AA checks (manual screen-reader review still required).
+        # Fail on all automated WCAG 2.1 A/AA violations, including moderate/minor.\n        # Manual screen-reader review remains required.
         axe_script=os.environ.get("AXE_SCRIPT")
         if axe_script:
             for route in ["/login", "/", "/staff", "/staff/password", "/finance", "/case/1"]:
@@ -128,7 +128,7 @@ with sync_playwright() as p:
                     runOnly: {type:'tag', values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
                 })""")
                 failures=[{"id":v["id"],"impact":v["impact"],"nodes":len(v["nodes"])}
-                          for v in audit["violations"] if v["impact"] in ("critical","serious")]
+                          for v in audit["violations"]]
                 assert not failures, f"axe accessibility violations at {route}: {failures}; metadata={metadata}"
         assert not errors,errors
         context.close()
