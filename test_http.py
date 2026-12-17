@@ -94,6 +94,14 @@ class HTTPTests(unittest.TestCase):
     def csrf(self,c,path):
         self.assertEqual(c.get(path).status_code,200)
         with c.session_transaction() as s: return s['csrf']
+    def test_health_and_security_headers(self):
+        c=self.app.test_client()
+        r=c.get('/health')
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.json['status'],'ok')
+        self.assertEqual(r.headers['Referrer-Policy'],'no-referrer')
+        self.assertEqual(r.headers['X-Frame-Options'],'DENY')
+        self.assertEqual(r.headers['Cache-Control'],'no-store')
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)
