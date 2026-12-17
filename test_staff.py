@@ -37,3 +37,27 @@ class LockoutTests(unittest.TestCase):
   staff.failure(self.db,'operator')
   staff.clear_failures(self.db,'operator')
   with ledger.transaction(self.db) as c: self.assertEqual(c.execute('SELECT COUNT(*) FROM staff_login_limits').fetchone()[0],0)
+
+class PasswordManagementTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+  self.db=os.path.join(self.tmp.name,'pw.db'); ledger.initialize(self.db); staff.initialize(self.db)
+  staff.create(self.db,'admin','original-password','admin')
+  staff.create(self.db,'worker','worker-password','case_manager')
+ def test_reset_revokes_old_session(self):
+  previous=staff.authenticate(self.db,'worker','worker-password')[1]
+  staff.reset_password(self.db,'worker','replacement-password','admin')
+  self.assertIsNone(staff.validate(self.db,'worker',previous))
+  self.assertIsNone(staff.authenticate(self.db,'worker','worker-password'))
+  self.assertEqual(staff.authenticate(self.db,'worker','replacement-password')[0],'case_manager')
+ def test_self_service(self):
+  previous=staff.authenticate(self.db,'worker','worker-password')[1]
+  with self.assertRaises(PermissionError):
+   staff.change_password(self.db,'worker','incorrect','another-password')
+  self.assertEqual(staff.validate(self.db,'worker',previous),'case_manager')
+  staff.change_password(self.db,'worker','worker-password','another-password')
+  self.assertIsNone(staff.validate(self.db,'worker',previous))
+  self.assertTrue(staff.authenticate(self.db,'worker','another-password'))
+ def test_reject_short_password(self):
+  with self.assertRaises(ValueError): staff.reset_password(self.db,'worker','short','admin')
+  with self.assertRaises(ValueError): staff.change_password(self.db,'worker','worker-password','short')
