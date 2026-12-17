@@ -84,7 +84,7 @@ with sync_playwright() as p:
         # uses half-width CSS viewports; this is not a manual WCAG audit.
         for width in ([320, 390] if label=="mobile" else [720, 1440]):
             page.set_viewport_size({"width":width,"height":844})
-            for route in ["/login","/"]:
+            for route in ["/login","/", "/staff", "/staff/password", "/staff/mfa", "/finance", "/case/1"]:
                 response=page.goto(BASE+route)
                 if response.status != 200:
                     continue
