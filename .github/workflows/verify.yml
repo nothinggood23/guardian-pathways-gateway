@@ -47,6 +47,9 @@ jobs:
           done
           test "$code" = "200"
           docker rm -f guardian-restart-a
+          # The first container must have initialized persistent application tables.
+          docker run --rm -v guardian-ci-restart:/data --entrypoint python guardian-demo -c \
+            "import sqlite3; c=sqlite3.connect('/data/integrated-demo.db'); assert c.execute(\"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cases'\").fetchone()[0] == 1"
           docker run -d --name guardian-restart-b -p 127.0.0.1:18001:8000 \
             -v guardian-ci-restart:/data \
             -e SECRET_KEY=ci-only-secret-do-not-use-in-production \
