@@ -11,7 +11,7 @@ def create(path,username,password,role,actor='system'):
     if not isinstance(username,str) or not 3<=len(username)<=48 or not username.replace('_','').replace('-','').isalnum() or role not in ROLES or not isinstance(password,str) or not 12<=len(password)<=128: raise ValueError('Invalid staff identity')
     salt=secrets.token_hex(16)
     with ledger.transaction(path) as c:
-        c.execute('INSERT INTO staff_accounts(username,role,salt,digest,version) VALUES(?,?,?,?,?)',(username,salt,_digest(password,salt),secrets.token_hex(32)))
+        c.execute('INSERT INTO staff_accounts(username,role,salt,digest,version) VALUES(?,?,?,?,?)',(username,role,salt,_digest(password,salt),secrets.token_hex(32)))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff create by {actor}: {username} ({role})',0))
 def authenticate(path,username,password):
     if not isinstance(username,str) or not isinstance(password,str) or len(password)>128: return None
