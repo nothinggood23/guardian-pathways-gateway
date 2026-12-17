@@ -1,4 +1,4 @@
-import os,secrets,hmac
+import os,secrets,hmac,sqlite3
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
 import ledger,enrollment,accounts,finance,staff
@@ -126,7 +126,7 @@ PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simul
 def staff_admin():
  if request.method=='POST':
   try: staff.create(DB,request.form['username'],request.form['password'],request.form['role'],actor=session['username'])
-  except (ValueError,KeyError): abort(400)
+  except (ValueError,KeyError,sqlite3.IntegrityError): abort(400)
   return redirect('/staff')
  people=staff.list_accounts(DB)
  return render_template_string(STYLE+"""<a href='/'>Dashboard</a><h1>Staff administration</h1><p>Fictional demo staff only.</p><section><h2>Create account</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input name=username placeholder=Username required><input name=password type=password minlength=12 required><select name=role><option value=case_manager>Case manager</option><option value=finance_officer>Finance officer</option><option value=admin>Administrator</option></select><button>Create</button></form></section><section>{% for p in people %}<article>{{p.username}} · {{p.role}} · {{'Disabled' if p.disabled else 'Active'}}{% if not p.disabled and p.username!=session.username %}<form method=post action=/staff/disable><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=username value='{{p.username}}'><button>Disable</button></form>{% endif %}</article>{% endfor %}</section>""",people=people)
