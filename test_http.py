@@ -36,6 +36,14 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(admin.post('/staff/disable',data={'csrf':csrf,'username':'caseworker'}).status_code,302)
         worker=self.app.test_client(); csrf=self.csrf(worker,'/login')
         self.assertEqual(worker.post('/login',data={'csrf':csrf,'username':'caseworker','password':'caseworker-password'}).status_code,403)
+    def test_staff_login_lockout(self):
+        import staff
+        staff.create(os.environ['DATABASE'],'lockeduser','lockeduser-password','case_manager')
+        client=self.app.test_client()
+        token=self.csrf(client,'/login')
+        for _ in range(5):
+            self.assertEqual(client.post('/login',data={'csrf':token,'username':'lockeduser','password':'wrong-password'}).status_code,403)
+        self.assertEqual(client.post('/login',data={'csrf':token,'username':'lockeduser','password':'lockeduser-password'}).status_code,403)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
     def csrf(self,c,path):
