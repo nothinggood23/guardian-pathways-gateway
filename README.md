@@ -36,3 +36,9 @@ Individual staff accounts and RBAC are implemented. Staff login attempts are lim
 ## Staff password management
 
 Authenticated staff can change their password at `/staff/password`. Administrators can reset another active staff member's password from `/staff`. Both operations rotate the stored session version to invalidate existing logins and record an audit event. Administrators must deliver temporary passwords securely outside the demo application. These controls are **not** a substitute for MFA, managed identity, account recovery verification, or production security review.
+
+## Optional staff authenticator (TOTP)
+
+Staff can visit `/staff/mfa` after login, enter the displayed 32-character Base32 secret into a compatible authenticator app, and confirm a six-digit code. Enabling MFA revokes prior sessions. Subsequent logins require password plus authenticator code. Repeated incorrect codes use the staff lockout counter.
+
+**Limitations:** MFA is currently opt-in rather than enforced. Secrets are stored in the local SQLite database without application-level encryption. No recovery codes, administrator recovery workflow, trusted-device controls, or production identity provider are provided. Protect database backups and do not use this prototype for real participant records.
