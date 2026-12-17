@@ -22,3 +22,18 @@ class StaffTests(unittest.TestCase):
  def test_duplicate(self):
   staff.create(self.db,'admin','administrator-pass','admin')
   with self.assertRaises(Exception): staff.create(self.db,'admin','another-password','admin')
+
+class LockoutTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.db=os.path.join(self.tmp.name,'lock.db'); ledger.initialize(self.db); staff.initialize(self.db); staff.create(self.db,'operator','operator-password','case_manager')
+ def test_five_failures_lock_and_expiry(self):
+  for i in range(4):
+   staff.failure(self.db,'operator',now=1000+i)
+  self.assertFalse(staff.locked(self.db,'operator',now=1004))
+  staff.failure(self.db,'operator',now=1004)
+  self.assertTrue(staff.locked(self.db,'operator',now=1005))
+  self.assertFalse(staff.locked(self.db,'operator',now=1905))
+ def test_clear(self):
+  staff.failure(self.db,'operator')
+  staff.clear_failures(self.db,'operator')
+  with ledger.transaction(self.db) as c: self.assertEqual(c.execute('SELECT COUNT(*) FROM staff_login_limits').fetchone()[0],0)
