@@ -1,6 +1,6 @@
 """Fictional staff identities and least-privilege role assignments."""
 import hashlib,hmac,secrets,time
-import ledger
+import ledger,totp
 ROLES=('admin','case_manager','finance_officer')
 def initialize(path):
     with ledger.transaction(path) as c:
