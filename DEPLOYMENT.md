@@ -1,0 +1,41 @@
+# Demo deployment and acceptance runbook
+
+Guardian Pathways Gateway is a **fictional demonstration only**. Do not enter actual participant details, payment credentials, protected records, or real probation information. No government affiliation or real payment processing is provided.
+
+## Environment
+
+- Python 3.12; install pinned dependencies from `requirements.txt`.
+- Generate a random, private `SECRET_KEY` (at least 32 random bytes) and a strong administrator password. Supply a Werkzeug-compatible `ADMIN_PASSWORD_HASH`; do not commit credentials.
+- `DATABASE` must point to a writable, persistent SQLite file; make backups and restrict access to the application user.
+- Keep `HTTPS=1` for HTTPS deployment. The application should run behind a properly configured TLS reverse proxy. Never expose it directly to the internet as a production service.
+- Single Gunicorn worker is intentional for the SQLite demonstration. No multi-instance scaling is supported.
+
+## Local demo with Docker
+
+```sh
+docker build -t guardian-demo .
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -v guardian-demo-data:/data \
+  -e SECRET_KEY='REPLACE_WITH_LONG_RANDOM_SECRET' \
+  -e ADMIN_USERNAME=admin \
+  -e ADMIN_PASSWORD_HASH='REPLACE_WITH_GENERATED_WERKZEUG_HASH' \
+  -e HTTPS=0 guardian-demo
+```
+
+For local HTTP testing only, `HTTPS=0` permits the session cookie to work without TLS. Never use this setting for an internet-accessible deployment.
+
+## Verification checklist
+
+1. Run `python -m unittest discover -v` and require zero failures.
+2. Build the Docker image; run the container and check `GET /health` returns `{"status":"ok"}`.
+3. Confirm anonymous `GET /` returns HTTP 401.
+4. Sign in as an administrator; create separate case-manager and finance-officer identities.
+5. Confirm case managers cannot access `/finance`, and finance officers cannot access case-management pages.
+6. Confirm staff password changes invalidate old sessions.
+7. Enroll a staff authenticator; confirm password alone cannot open the dashboard and a code cannot be replayed.
+8. Create only fictional cases, update requirements, record and reverse simulated entries, and confirm reports and audit history.
+9. Test the UI at narrow mobile and desktop widths in a real browser. Automated HTTP tests do not replace visual and accessibility testing.
+
+## Known blockers for real-world use
+
+No production identity provider, mandatory MFA, secure MFA recovery, application-level encryption for authenticator secrets, network-level rate limiting, formal database migration framework, real backup/restore drill, penetration test, or regulatory/privacy review. Do not treat a passing CI build as production authorization.
