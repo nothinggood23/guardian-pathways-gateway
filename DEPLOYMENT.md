@@ -38,7 +38,7 @@ For local HTTP testing only, `HTTPS=0` permits the session cookie to work withou
 
 ## Known blockers for real-world use
 
-No production identity provider, mandatory MFA, secure MFA recovery, application-level encryption for authenticator secrets, network-level rate limiting, formal database migration framework, real backup/restore drill, penetration test, or regulatory/privacy review. Do not treat a passing CI build as production authorization.
+No production identity provider, mandatory MFA, secure MFA recovery, application-level encryption for authenticator secrets, network-level rate limiting, formal database migration framework, operator-led disaster recovery rehearsal (automated disposable SQLite backup/restore has passed), penetration test, or regulatory/privacy review. Do not treat a passing CI build as production authorization.
 
 ## Disposable-data backup and rollback rehearsal
 
@@ -52,3 +52,7 @@ For the fictional local demo only, stop the application before restoring a datab
 6. For a failed new release, stop the container, restore the previous tested image and its matching database backup, then repeat the smoke and role-permission checks. Keep the failed database copy for diagnosis.
 
 **Important:** The automated drill proves SQLite snapshot/restore consistency for fictional CI data, not operator recovery time, host-level disaster recovery, production backups, schema migration reversibility, or multi-instance deployment.
+
+## Verified automated recovery evidence
+
+GitHub Actions [run #90](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50035102179) passed unit tests, Docker build and HTTP smoke test, desktop/mobile Chromium checks, and a disposable SQLite backup/restore integrity comparison. This is **not** evidence of a separate-host installation, operator rollback, or real-world recovery readiness. Those checks require a separate environment and remain open.
