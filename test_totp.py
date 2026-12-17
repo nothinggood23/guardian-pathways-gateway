@@ -18,3 +18,5 @@ class TOTPTests(unittest.TestCase):
   self.assertTrue(staff.mfa_required(db,'operator'))
   self.assertTrue(staff.verify_mfa(db,'operator',totp.code(secret)))
   self.assertIsNone(staff.validate(db,'operator',old))
+  self.assertTrue(staff.consume_mfa(db,'operator',totp.code(secret)))
+  self.assertFalse(staff.consume_mfa(db,'operator',totp.code(secret)))
