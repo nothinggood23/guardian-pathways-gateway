@@ -89,6 +89,12 @@ class HTTPTests(unittest.TestCase):
         with c.session_transaction() as sess: csrf=sess['csrf']
         self.assertEqual(c.post('/login/mfa',data={'csrf':csrf,'code':totp.code(secret)}).status_code,302)
         self.assertEqual(c.get('/').status_code,200)
+        second=self.app.test_client()
+        second_csrf=self.csrf(second,'/login')
+        self.assertEqual(second.post('/login',data={'csrf':second_csrf,'username':'mfauser','password':'mfauser-password'}).status_code,302)
+        with second.session_transaction() as pending: second_csrf=pending['csrf']
+        self.assertEqual(second.post('/login/mfa',data={'csrf':second_csrf,'code':totp.code(secret)}).status_code,403)
+        self.assertEqual(second.get('/').status_code,401)
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
     def csrf(self,c,path):
