@@ -55,3 +55,29 @@ def disable(path,username,actor):
         if r['role']=='admin' and c.execute("SELECT COUNT(*) FROM staff_accounts WHERE role='admin' AND disabled=0").fetchone()[0]<=1: raise ValueError('Cannot disable last administrator')
         c.execute('UPDATE staff_accounts SET disabled=1,version=? WHERE username=?',(secrets.token_hex(32),username))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff disable by {actor}: {username}',0))
+
+def reset_password(path,username,password,actor):
+    """Administrator reset invalidates all sessions for this staff member."""
+    if not isinstance(password,str) or not 12<=len(password)<=128:
+        raise ValueError('Use 12–128 characters')
+    salt=secrets.token_hex(16)
+    with ledger.transaction(path) as c:
+        row=c.execute('SELECT disabled FROM staff_accounts WHERE username=?',(username,)).fetchone()
+        if not row or row['disabled']: raise ValueError('Unknown or disabled staff')
+        c.execute('UPDATE staff_accounts SET salt=?,digest=?,version=? WHERE username=?',(salt,_digest(password,salt),secrets.token_hex(32),username))
+        c.execute('DELETE FROM staff_login_limits WHERE username=?',(username,))
+        c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff password reset by {actor}: {username}',0))
+
+def change_password(path,username,old_password,new_password):
+    """Staff self-service password change; invalidate prior sessions."""
+    if not isinstance(new_password,str) or not 12<=len(new_password)<=128:
+        raise ValueError('Use 12–128 characters')
+    if not authenticate(path,username,old_password):
+        raise PermissionError('Incorrect current password')
+    salt=secrets.token_hex(16)
+    with ledger.transaction(path) as c:
+        row=c.execute('SELECT disabled FROM staff_accounts WHERE username=?',(username,)).fetchone()
+        if not row or row['disabled']: raise PermissionError('Inactive staff account')
+        c.execute('UPDATE staff_accounts SET salt=?,digest=?,version=? WHERE username=?',(salt,_digest(new_password,salt),secrets.token_hex(32),username))
+        c.execute('DELETE FROM staff_login_limits WHERE username=?',(username,))
+        c.execute('INSERT INTO audit(action,target) VALUES(?,?)',(f'staff self-service password change: {username}',0))
