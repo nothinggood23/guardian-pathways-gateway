@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py ledger.py enrollment.py finance.py accounts.py staff.py .
+COPY app.py ledger.py enrollment.py finance.py accounts.py staff.py totp.py .
 RUN useradd -m demo && mkdir /data && chown demo /data
 USER demo
 ENV DATABASE=/data/integrated-demo.db
