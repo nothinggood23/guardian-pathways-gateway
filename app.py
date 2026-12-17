@@ -78,7 +78,7 @@ HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds
 def simulate():
  try: ledger.record(DB,int(request.form['obligation']),int(request.form['cents']),request.form['token'])
  except (ValueError,KeyError): abort(400)
- return redirect('/')
+ return redirect('/finance' if session.get('role')=='finance_officer' else '/')
 @app.post('/reverse')
 def reverse():
  try:
@@ -87,7 +87,7 @@ def reverse():
   if not r: abort(400)
   ledger.record(DB,r['obligation'],-r['cents'],request.form['token'],eid)
  except (ValueError,KeyError): abort(400)
- return redirect('/')
+ return redirect('/finance' if session.get('role')=='finance_officer' else '/')
 @app.post('/enroll')
 def enroll():
  try: enrollment.create(DB,int(request.form['number']),request.form['status'])
@@ -120,8 +120,8 @@ def financial_center():
    if oid not in {r['id'] for r in data['rows']}: raise ValueError('Outside filter')
    plan=finance.projection(DB,oid,int(request.args['installment']))
  except (ValueError,KeyError): abort(400)
- return render_template_string(STYLE+FINANCE,data=data,plan=plan,case_id=case_id,category=category)
-FINANCE="""<a href='/'>Dashboard</a> · <a href='/staff/password'>Change password</a><h1>Financial operations</h1><p>FICTIONAL SIMULATION ONLY — no actual funds or bank settlement.</p><form method=get>Case <input type=number name=case value='{{case_id or ""}}'><select name=category><option value=''>All</option>{% for k in ['service','restricted'] %}<option {% if category==k %}selected{% endif %}>{{k}}</option>{% endfor %}</select><button>Filter</button></form>{% for k,t in data.totals.items() %}<section><h2>{{k}}</h2>Assessed {{t.assessed}} · Net {{t.net}} · Outstanding {{t.outstanding}} cents</section>{% endfor %}<section><h2>Statements</h2>{% for r in data.rows %}<article>{{r.name}} · {{r.category}} · {{r.outstanding}} cents remaining</article>{% endfor %}</section><section><h2>Installment projection</h2><form method=get><input type=hidden name=case value='{{case_id or ""}}'><input type=hidden name=category value='{{category or ""}}'><select name=obligation>{% for r in data.rows %}<option value='{{r.id}}'>Obligation {{r.id}}</option>{% endfor %}</select><input name=installment type=number min=1 required><button>Calculate</button></form>{% if plan %}<p>{{plan.count}} installments, final {{plan.final}} cents; projection only.</p>{% endif %}</section><section><h2>Transactions</h2>{% for e in data.entries %}<article>SIM-{{e.id}} · {{e.cents}} cents</article>{% endfor %}</section><section><h2>Consistency</h2>{% for issue in data.issues %}<p>{{issue}}</p>{% else %}<p>No selected ledger inconsistencies detected. Not bank reconciliation.</p>{% endfor %}</section>"""
+ return render_template_string(STYLE+FINANCE,data=data,plan=plan,case_id=case_id,category=category,token=secrets.token_hex(24),reversed_ids={e['reversal'] for e in data['entries']})
+FINANCE="""<a href='/'>Dashboard</a> · <a href='/staff/password'>Change password</a><h1>Financial operations</h1><p>FICTIONAL SIMULATION ONLY — no actual funds or bank settlement.</p><form method=get>Case <input type=number name=case value='{{case_id or ""}}'><select name=category><option value=''>All</option>{% for k in ['service','restricted'] %}<option {% if category==k %}selected{% endif %}>{{k}}</option>{% endfor %}</select><button>Filter</button></form>{% for k,t in data.totals.items() %}<section><h2>{{k}}</h2>Assessed {{t.assessed}} · Net {{t.net}} · Outstanding {{t.outstanding}} cents</section>{% endfor %}<section><h2>Statements</h2>{% for r in data.rows %}<article>{{r.name}} · {{r.category}} · {{r.outstanding}} cents remaining</article>{% endfor %}</section><section><h2>Installment projection</h2><form method=get><input type=hidden name=case value='{{case_id or ""}}'><input type=hidden name=category value='{{category or ""}}'><select name=obligation>{% for r in data.rows %}<option value='{{r.id}}'>Obligation {{r.id}}</option>{% endfor %}</select><input name=installment type=number min=1 required><button>Calculate</button></form>{% if plan %}<p>{{plan.count}} installments, final {{plan.final}} cents; projection only.</p>{% endif %}</section><section><h2>Record simulated transaction</h2><form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select name=obligation required>{% for r in data.rows %}<option value='{{r.id}}'>{{r.name}} · {{r.category}}</option>{% endfor %}</select><input type=number name=cents min=1 required placeholder='Amount in cents'><button>Record simulation</button></form></section><section><h2>Transactions</h2>{% for e in data.entries %}<article>SIM-{{e.id}} · {{e.cents}} cents{% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse simulated entry</button></form>{% endif %}</article>{% endfor %}</section><section><h2>Consistency</h2>{% for issue in data.issues %}<p>{{issue}}</p>{% else %}<p>No selected ledger inconsistencies detected. Not bank reconciliation.</p>{% endfor %}</section>"""
 @app.post('/case/<int:i>/credentials')
 def credentials(i):
  try: accounts.provision(DB,i,request.form['password'])
