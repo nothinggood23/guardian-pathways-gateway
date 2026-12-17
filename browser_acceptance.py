@@ -31,6 +31,8 @@ with sync_playwright() as p:
         for route,heading,slug in [("/staff","Staff administration","staff"),("/staff/mfa","Set up authenticator","mfa-setup"),("/staff/password","Change staff password","password")]:
             page.goto(BASE+route)
             assert page.get_by_role("heading",name=heading).is_visible()
+            if slug=="mfa-setup":
+                page.locator("code").evaluate("(el) => { el.textContent = '[REDACTED TEST SECRET]'; }")
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
         # Exercise administrator account creation and role-based navigation.
         page.goto(BASE+"/staff")
