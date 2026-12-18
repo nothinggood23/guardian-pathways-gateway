@@ -378,6 +378,9 @@ with sync_playwright() as p:
         assert page.get_by_label("New demo portal password",exact=True).count()==0
         assert page.get_by_text("Only administrators and assigned managers",exact=False).is_visible()
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
+        fixture_case_url=page.url.split("#",1)[0]
+        assert page.get_by_role("link",name="Documents and reminders").count()==0
+        assert page.goto(fixture_case_url+"/documents").status==403
 
         # Role-denied routes must be rejected above, not silently omitted from the audit.
         for route in ["/","/case/1"]:
@@ -389,6 +392,56 @@ with sync_playwright() as p:
         page.get_by_label("Password",exact=True).fill("browser-test-password")
         page.get_by_role("button",name="Sign in").click()
         page.wait_for_url(BASE+"/")
+        # Review and approve a built-in sample, authenticated participant submission,
+        # and staff receipt confirmation. No local file selection or user-provided text.
+        page.goto(fixture_case_url)
+        page.get_by_label("New demo portal password").fill("fixture-browser-participant-only")
+        page.get_by_role("button",name="Set or reset demo password").click()
+        page.get_by_role("link",name="Documents and reminders",exact=True).click()
+        assert page.get_by_role("heading",name="Participant workspace",exact=True).is_visible()
+        staff_workspace=page.url.split("?",1)[0]
+        sample="Sample orientation form"
+        assert page.locator("input[type=file]").count()==0
+        page.get_by_label("Sample document",exact=True).select_option("orientation-v1")
+        page.get_by_role("button",name="Create request and draft").press("Enter")
+        assert page.get_by_text("Needs review",exact=True).is_visible()
+        page.locator(".guardian-nav summary").press("Enter")
+        page.get_by_role("navigation",name="Primary navigation").get_by_role("link",name="Reminder queue").click()
+        assert page.get_by_role("heading",name="Reminder queue",exact=True).is_visible()
+        assert page.locator("main#main-content").count()==1
+        page.screenshot(path=str(OUT/f"{label}-fixture-reminder-queue.png"),full_page=True)
+        page.get_by_role("button",name="Approve reminder for "+sample).click()
+        assert page.get_by_role("status").get_by_text("Reminder updated.").is_visible()
+
+        with browser.new_context(viewport=viewport,java_script_enabled=False) as participant_context:
+            participant=participant_context.new_page()
+            participant.goto(BASE+"/participant/login")
+            participant.get_by_label("Case number",exact=True).fill(fixture_case_url.rsplit("/",1)[-1])
+            participant.get_by_label("Password",exact=True).fill("fixture-browser-participant-only")
+            participant.get_by_role("button",name="Sign in").press("Enter")
+            participant.get_by_role("link",name="Documents and reminders",exact=True).click()
+            assert participant.get_by_text("Friendly reminder:",exact=False).is_visible()
+            assert participant.locator("input[type=file]").count()==0
+            participant.get_by_role("button",name="Submit sample: "+sample).press("Enter")
+            assert participant.get_by_role("status").get_by_text("Fictional sample received.").is_visible()
+            assert participant.get_by_text("No active reminders.",exact=False).is_visible()
+            with participant.expect_download() as response:
+                participant.get_by_role("link",name="Download "+sample,exact=True).click()
+            assert response.value.path().read_bytes().startswith(b"FICTIONAL DEMO ONLY")
+            participant.screenshot(path=str(OUT/f"{label}-fixture-sample-received.png"),full_page=True)
+
+        for url in (staff_workspace, BASE+"/reminders?stage=closed"):
+            assert page.goto(url).status==200
+            assert page.get_by_text("Cancelled",exact=True).count()>=1
+            if label=="mobile":
+                page.set_viewport_size({"width":320,"height":844})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), url
+                page.set_viewport_size(viewport)
+            if os.environ.get("AXE_SCRIPT"):
+                page.add_script_tag(path=os.environ["AXE_SCRIPT"])
+                findings=page.evaluate("""async () => (await axe.run(document,{runOnly:{type:'tag',
+                    values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v => v.id)""")
+                assert not findings, (url,findings)
         # Audit the full allowed staff route set under an administrator session.
         for route in ["/login","/participant/login","/","/finance","/case/1"]:
             response=page.goto(BASE+route)

@@ -110,7 +110,8 @@ def test(previous):
             old.backup(saved)
 
         with serve(ROOT,env,port) as (base,_):
-            compare_old(db,baseline,("case_profiles","case_assignments","case_label_drafts","directory_views"))
+            compare_old(db,baseline,("case_profiles","case_assignments","case_label_drafts","directory_views",
+                                     "demo_document_requests","demo_document_receipts"))
             # Cookies and proof for old synthetic accounts remain usable after the upgrade.
             participant.goto(base+"/participant")
             assert participant.get_by_role("heading",name="Fictional Participant 431208").is_visible()

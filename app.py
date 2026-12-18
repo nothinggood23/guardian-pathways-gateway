@@ -3,6 +3,7 @@ from flask import Flask,request,session,redirect,render_template_string,abort,ur
 from werkzeug.security import check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 import ledger,enrollment,accounts,finance,staff,totp,case_records
+import document_views
 app=Flask(__name__)
 @app.template_filter('money')
 def money(cents):
@@ -57,14 +58,18 @@ form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{
 </style>"""
 @app.before_request
 def guard():
+ if request.method=='POST' and request.endpoint in document_views.FORM_ENDPOINTS:
+  if request.mimetype!='application/x-www-form-urlencoded': abort(415)
+  request.max_content_length=4096
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
  if request.endpoint in ('login','participant_login','mfa_challenge','health','static'): return
- if request.endpoint in ('participant_home','logout') and session.get('participant'): return
+ if (request.endpoint in ('participant_home','logout') or request.endpoint in document_views.PARTICIPANT_ENDPOINTS) and session.get('participant'): return
+ if request.endpoint in document_views.PARTICIPANT_ENDPOINTS: abort(403) if session.get('staff') else abort(401)
  if session.get('staff'):
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
   if not role: session.clear(); abort(401)
   if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
-  if request.endpoint in ('enroll','enroll_review','directory_view','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
+  if (request.endpoint in ('enroll','enroll_review','directory_view','profile','profile_label','credentials') or request.endpoint in document_views.STAFF_ENDPOINTS) and role not in ('admin','case_manager'): abort(403)
   if request.endpoint in ('staff_admin','staff_disable','staff_reset','profile_assignment') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
 @app.get('/health')
@@ -83,6 +88,7 @@ def headers(r):
    links=[('/', 'Dashboard'),('/staff/password','Password'),('/staff/mfa','Authenticator')]
    if role in ('admin','case_manager'): links.append(('/#participants-panel','Participants'))
    if role in ('admin','finance_officer'): links.append(('/finance','Financial overview'))
+   if role in ('admin','case_manager'): links.append(('/reminders','Reminder queue'))
    if role=='admin': links.append(('/staff','Team management'))
    items=''.join('<a href="'+url+'">'+label+'</a>' for url,label in links)
    navigation='<header class="guardian-shell"><a class="guardian-brand" href="/">GUARDIAN <span>PATHWAYS</span></a><details class="guardian-nav"><summary>Menu</summary><nav aria-label="Primary navigation">'+items+'</nav></details></header>'
@@ -338,7 +344,7 @@ def profile_label(i):
   else: message=str(exc)
   return profile_page(p,req,hist,error=message,draft=draft[:60]),409 if conflict else 400
  return redirect(f'/case/{i}#case-display-label')
-PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2>{% if state.editable %}<form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form>{% else %}<p>Only administrators and assigned managers can manage demo portal access.</p>{% endif %}</section><section><h2>Program milestones</h2>{% for r in req %}{% if state.editable and not r.done and p.status=='Active' %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'><p>{{r.kind}} — Pending</p><button>Mark complete: {{r.kind}}</button></form>{% else %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endif %}{% endfor %}</section><section id="program-status" aria-labelledby="program-status-heading"><h2 id="program-status-heading">Program status</h2>
+PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2>{% if state.editable %}<p><a href="/case/{{p.id}}/documents">Documents and reminders</a></p><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form>{% else %}<p>Only administrators and assigned managers can manage demo portal access.</p>{% endif %}</section><section><h2>Program milestones</h2>{% for r in req %}{% if state.editable and not r.done and p.status=='Active' %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'><p>{{r.kind}} — Pending</p><button>Mark complete: {{r.kind}}</button></form>{% else %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endif %}{% endfor %}</section><section id="program-status" aria-labelledby="program-status-heading"><h2 id="program-status-heading">Program status</h2>
 <p id="current-program-status">Current fictional status: <strong>{{p.status}}</strong></p>
 {% if status_error %}<p class="guardian-form-error" id="program-status-error" role="alert">{{status_error}}</p>{% endif %}
 <p id="case-status-help">{% if not state.editable %}An administrator must assign you to change this fictional case.{% elif p.status=='Pending' %}Activate the case before marking fictional requirements complete.{% elif p.status=='Completed' %}This fictional case is complete. No further status changes are available.{% elif remaining %}Complete these fictional requirements before closing the case: {{remaining|join(', ')}}.{% else %}All fictional requirements are complete. You can now close the case.{% endif %}</p>
@@ -425,7 +431,7 @@ def participant_home():
  try: data=accounts.snapshot(DB,session['participant'],session.get('proof'))
  except PermissionError: session.clear(); abort(403)
  return render_template_string(STYLE+PARTICIPANT,**data)
-PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simulated payments only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>{{p.name}}</h2>{{p.agreement}} · {{p.status}}</section><section><h2>Program milestones</h2>{% for r in req %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endfor %}</section><section><h2>Payment plan summary</h2>{% for o in obs %}<p>{{o.category}} · {{o.balance|money}} remaining</p>{% endfor %}</section><section><h2>Transaction history</h2>{% for e in entries %}<p>SIM-{{e.id}} · {{e.cents|money}} · {{e.created}}</p>{% endfor %}</section>"""
+PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simulated payments only.</p><p><a href="/participant/documents">Documents and reminders</a></p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>{{p.name}}</h2>{{p.agreement}} · {{p.status}}</section><section><h2>Program milestones</h2>{% for r in req %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endfor %}</section><section><h2>Payment plan summary</h2>{% for o in obs %}<p>{{o.category}} · {{o.balance|money}} remaining</p>{% endfor %}</section><section><h2>Transaction history</h2>{% for e in entries %}<p>SIM-{{e.id}} · {{e.cents|money}} · {{e.created}}</p>{% endfor %}</section>"""
 
 @app.route('/staff',methods=['GET','POST'])
 def staff_admin():
@@ -489,3 +495,6 @@ def staff_mfa():
   nonce,secret=staff.begin_mfa_enrollment(DB,session['username'])
   session['mfa_enrollment']=nonce
  return render_template_string(STYLE+"""<h1>Set up authenticator</h1><p>Keep this secret private. Add it manually to a TOTP authenticator application. The secret is shown only during enrollment.</p><section><code>{{secret}}</code></section><p>Account: {{username}} · Issuer: Guardian Pathways Demo · 30-second six-digit codes</p><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Authenticator code&quot; name=code pattern='[0-9]{6}' maxlength=6 required placeholder='Six-digit code'><button>Activate and sign out</button></form>""",secret=secret,username=session['username'])
+
+
+document_views.setup(app, DB, STYLE)
