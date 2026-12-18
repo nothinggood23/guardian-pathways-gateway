@@ -118,7 +118,7 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Add test participant").click()
         assert page.get_by_role("heading",name="Participants").is_visible()
         # Server-side search works without JavaScript and can be cleared.
-        clear=page.get_by_role("link",name="Clear")
+        clear=page.get_by_role("link",name="Clear participant search",exact=True)
         clear_box=clear.bounding_box()
         assert clear_box and clear_box["height"]>=44, f"Search Clear touch target too small: {clear_box}"
         if label=="mobile":
@@ -132,14 +132,17 @@ with sync_playwright() as p:
         page.get_by_role("searchbox",name="Search participants").fill("DEMO-000071" if label=="desktop" else "DEMO-000072")
         page.get_by_role("button",name="Search",exact=True).click()
         assert page.locator("section a[href^='/case/']").count()==1
+        assert page.locator(".guardian-search-results").inner_text()=="1 matching fictional participant"
+        assert page.get_by_role("searchbox",name="Search participants").get_attribute("aria-describedby")=="participant-search-help"
         assert ("DEMO-000071" if label=="desktop" else "DEMO-000072") in page.locator("body").inner_text()
-        page.get_by_role("link",name="Clear").click()
+        page.get_by_role("link",name="Clear participant search",exact=True).click()
         assert page.locator("section a[href^='/case/']").count()>=1
         page.get_by_role("searchbox",name="Search participants").fill("DEMO-NOT-FOUND")
         page.get_by_role("button",name="Search",exact=True).click()
         assert page.get_by_role("status").get_by_text("No matching fictional participants",exact=False).is_visible()
         assert page.locator("section a[href^='/case/']").count()==0
-        page.get_by_role("link",name="Clear").click()
+        assert page.locator(".guardian-search-results").inner_text()=="0 matching fictional participants"
+        page.get_by_role("link",name="Clear participant search",exact=True).click()
         case_link=page.locator("section a[href^='/case/']").last
         case_link.click()
         assert page.get_by_role("heading").count()>=1
