@@ -19,3 +19,15 @@ A first slice implements an optional fictional display label, version-checked wr
 ## Evidence required before marking M4 done
 
 Two-browser stale-write and retry check; negative access tests for every role and assignment state; harmless duplicate retries; interruption and draft expiry; full 320/390px enrollment and edit flow; old case links, audit history, and participant access verified after migration and recovery. Use synthetic fixtures only. Keep M4 open until the behavior and migration actually pass.
+
+
+## Integrated upgrade and recovery evidence
+
+`m4_upgrade_acceptance.py` runs against the exact archived pre-M4 checkpoint
+`cadc4f8068b00f6d894dfd7ed7eb6fe6964035e4` using a disposable SQLite fixture.
+It compares every old table and row, verifies existing staff and participant sessions,
+checks assignment enforcement and private drafts across a server restart, verifies
+preset isolation, then restores the pre-upgrade backup and boots the old source again.
+No new records are represented as surviving that deliberate rollback. The check also
+covers the visible accessible labels on the current participant sign-in form.
+It does not replace broader release and manual accessibility gates.

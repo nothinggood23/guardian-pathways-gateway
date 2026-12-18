@@ -111,7 +111,7 @@ def login():
   staff.clear_failures(DB,username)
   session.clear(); session.update(staff=True,username=username,role=role,staff_version=version,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/')
  session.setdefault('csrf',secrets.token_hex(32))
- return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><input aria-label=&quot;Username&quot; name=username required placeholder=Username><input aria-label=&quot;Password&quot; type=password name=password required><button>Sign in</button></form>')
+ return render_template_string(STYLE+'<h1>Guardian Pathways — simulation login</h1><a href=/participant/login>Fictional participant login</a><form method=post><input type=hidden name=csrf value="{{session.csrf}}"><label class="guardian-field-label" for="staff-login-user">Username</label><input id="staff-login-user" name=username autocomplete=username required><label class="guardian-field-label" for="staff-login-secret">Password</label><input id="staff-login-secret" type=password name=password autocomplete=current-password required><button>Sign in</button></form>')
 @app.post('/logout')
 def logout():
  session.clear(); return redirect('/login')
@@ -395,7 +395,7 @@ def participant_login():
   if not proof: abort(403)
   session.clear(); session.update(participant=i,proof=proof,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/participant')
  session.setdefault('csrf',secrets.token_hex(32))
- return render_template_string(STYLE+"<h1>Fictional participant login</h1><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Case number&quot; type=number name=case required><input aria-label=&quot;Password&quot; type=password name=password required><button>Sign in</button></form><a href=/login>Staff login</a>")
+ return render_template_string(STYLE+"<h1>Fictional participant login</h1><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><label class=\"guardian-field-label\" for=\"participant-login-case\">Case number</label><input id=\"participant-login-case\" type=number name=case inputmode=numeric min=1 required><label class=\"guardian-field-label\" for=\"participant-login-secret\">Password</label><input id=\"participant-login-secret\" type=password name=password autocomplete=current-password required><button>Sign in</button></form><a href=/login>Staff login</a>")
 @app.get('/participant')
 def participant_home():
  if not session.get('participant'): abort(403)

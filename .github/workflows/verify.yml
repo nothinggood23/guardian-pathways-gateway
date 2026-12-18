@@ -95,6 +95,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -121,6 +123,11 @@ jobs:
         run: python browser_acceptance.py
       - name: Rehearse SQLite backup and restore with fictional browser data
         run: python backup_restore_drill.py "$RUNNER_TEMP/browser-demo.sqlite"
+      - name: Compare exact pre-M4 checkout through upgrade and rollback
+        run: |
+          mkdir -p "$RUNNER_TEMP/pre-m4"
+          git archive cadc4f8068b00f6d894dfd7ed7eb6fe6964035e4 | tar -x -C "$RUNNER_TEMP/pre-m4"
+          python m4_upgrade_acceptance.py "$RUNNER_TEMP/pre-m4"
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v4

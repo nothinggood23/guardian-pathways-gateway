@@ -15,6 +15,9 @@ with sync_playwright() as p:
         page=context.new_page()
         errors=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
+        page.goto(BASE+"/participant/login")
+        assert page.get_by_label("Case number",exact=True).is_visible()
+        assert page.get_by_label("Password",exact=True).is_visible()
         page.goto(BASE+"/login",wait_until="networkidle")
         assert page.get_by_role("heading",name="Guardian Pathways — simulation login").is_visible()
         assert page.locator("input[name=username]").is_visible()
@@ -319,11 +322,20 @@ with sync_playwright() as p:
         assert page.get_by_text("Do not reuse a real password.",exact=False).is_visible()
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
 
-        # Basic accessible-name and keyboard focus acceptance checks.
-        for route in ["/login", "/", "/finance" if label=="desktop" else "/case/1"]:
+        # Role-denied routes must be rejected above, not silently omitted from the audit.
+        for route in ["/","/case/1"]:
+            assert page.goto(BASE+route).status==200
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), route
+        page.context.clear_cookies()
+        page.goto(BASE+"/login")
+        page.get_by_label("Username",exact=True).fill("admin")
+        page.get_by_label("Password",exact=True).fill("browser-test-password")
+        page.get_by_role("button",name="Sign in").click()
+        page.wait_for_url(BASE+"/")
+        # Audit the full allowed staff route set under an administrator session.
+        for route in ["/login","/participant/login","/","/finance","/case/1"]:
             response=page.goto(BASE+route)
-            if response.status != 200:
-                continue
+            assert response.status==200, f"Expected accessible demo route {route}: {response.status}"
             unnamed=page.locator("input:not([type=hidden]), select, textarea").evaluate_all(
                 """els => els.filter(e => !e.getAttribute('aria-label') &&
                     !e.getAttribute('aria-labelledby') &&
@@ -338,7 +350,7 @@ with sync_playwright() as p:
         # uses half-width CSS viewports; this is not a manual WCAG audit.
         for width in ([320, 390] if label=="mobile" else [720, 1440]):
             page.set_viewport_size({"width":width,"height":844})
-            for route in ["/login","/", "/staff", "/staff/password", "/staff/mfa", "/finance", "/case/1"]:
+            for route in ["/login","/participant/login","/", "/staff", "/staff/password", "/staff/mfa", "/finance", "/case/1"]:
                 response=page.goto(BASE+route)
                 assert response.status == 200, f"Expected accessible demo route {route}: {response.status}"
                 overflow=page.evaluate("""() => ({
@@ -364,7 +376,7 @@ with sync_playwright() as p:
         # Manual screen-reader review remains required.
         axe_script=os.environ.get("AXE_SCRIPT")
         if axe_script:
-            for route in ["/login", "/", "/staff", "/staff/password", "/finance", "/case/1"]:
+            for route in ["/login","/participant/login", "/", "/staff", "/staff/password", "/finance", "/case/1"]:
                 response=page.goto(BASE+route)
                 assert response.status == 200, f"Expected accessible demo route {route}: {response.status}"
                 metadata=page.evaluate("""() => ({
