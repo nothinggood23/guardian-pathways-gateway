@@ -137,6 +137,60 @@ class ParticipantWorkspaceTests(unittest.TestCase):
         self.assertIn(f'fictional-document-{req}.pdf', d.headers['Content-Disposition'])
         self.assertNotIn('fixture.pdf', d.headers['Content-Disposition'])
 
+    def test_staff_queue_state_changes_and_authorization(self):
+        a, participant = self.case(22001)
+        b, _ = self.case(22002)
+        root, req_a = self.request(a, "Queue orientation fixture")
+        _, req_b = self.request(b, "Queue supporting fixture")
+        c = self.login("caseworker", "fixture-worker-password")
+        r = c.get("/reminders")
+        self.assertIn(b"Queue orientation fixture", r.data)
+        self.assertIn(b"Queue supporting fixture", r.data)
+        self.assertEqual(self.app.test_client().get("/reminders").status_code, 401)
+        self.assertEqual(participant.get("/reminders").status_code, 403)
+        finance = self.login("finance", "fixture-finance-password")
+        self.assertEqual(finance.get("/reminders").status_code, 403)
+        review = f"{root}/{req_a}/review"
+        self.assertEqual(c.post(review,data={"action":"approve","from_queue":"review"}).status_code,403)
+        self.assertEqual(self.post(finance,review,{"action":"approve","from_queue":"review"}).status_code,403)
+        self.assertEqual(c.get("/reminders?stage=abc").status_code,400)
+        self.assertEqual(c.get("/reminders?page=-1").status_code,400)
+        self.assertEqual(self.post(c, review, {"action":"approve","from_queue":"review","queue_page":"x"}).status_code,400)
+        r = self.post(c, review, {"action":"approve","from_queue":"review","queue_page":"1"})
+        self.assertEqual(r.status_code,303)
+        self.assertTrue(r.headers["Location"].startswith("/reminders?stage=review"))
+        r = c.get("/reminders?stage=approved")
+        self.assertIn(b"Queue orientation fixture", r.data)
+        self.assertNotIn(b"Queue supporting fixture", r.data)
+        self.assertEqual(self.file(f"/participant/documents/{req_a}/upload",participant).status_code,303)
+        r=c.get("/reminders?stage=closed")
+        self.assertIn(b"Cancelled",r.data)
+        self.assertIn(b"Queue orientation fixture",r.data)
+        self.assertNotIn(b"Queue orientation fixture",c.get("/reminders?stage=approved").data)
+        with ledger.transaction(self.db) as conn:
+            conn.execute("UPDATE cases SET status='Completed' WHERE id=?",(b,))
+        self.assertNotIn(b"Queue supporting fixture",c.get("/reminders").data)
+        self.assertIn(b"Participant completed",c.get("/reminders?stage=closed").data)
+        self.assertEqual(self.post(c,f"/case/{b}/documents/{req_b}/review",{"action":"approve"}).status_code,409)
+
+    def test_staff_queue_paginates_without_duplicate_rows(self):
+        path=self.tmp.name+"/queue-pages.db"
+        ledger.initialize(path)
+        enrollment.initialize(path)
+        docs.initialize(path)
+        a=enrollment.create(path,22003,"Active")
+        b=enrollment.create(path,22004,"Active")
+        for k in range(26):
+            docs.create(path, a if k<24 else b, "Program form",f"Page fixture {k}",self.today)
+        with ledger.transaction(path) as c:
+            p1, counts, x, pages = docs.reminder_queue(c, "review", 1)
+            p2, _, y, _ = docs.reminder_queue(c, "review", 2)
+        self.assertEqual((len(p1),len(p2)),(25,1))
+        self.assertEqual((x,y),(1,2))
+        self.assertEqual(counts["review"],26)
+        self.assertEqual(pages,2)
+        self.assertFalse({r["id"] for r in p1}&{r["id"] for r in p2})
+
     def test_additive_schema_preserves_original_records(self):
         path = self.tmp.name + '/pre-workspace.db'
         ledger.initialize(path)

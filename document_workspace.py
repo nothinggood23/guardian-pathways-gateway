@@ -44,6 +44,39 @@ def list_requests(c, case_id):
         WHERE r.case_id=? ORDER BY r.due_on, r.id""", (case_id,)).fetchall()
 
 
+QUEUE_STATES = ("review", "approved", "closed")
+QUEUE_PAGE_SIZE = 25
+_QUEUE_CLASSIFY = """
+WITH queue AS (
+    SELECT r.id, r.case_id, r.title, r.kind, r.due_on, r.reminder,
+        c.name, c.agreement, c.status AS participant_status,
+        CASE
+          WHEN c.status='Completed' THEN 'closed'
+          WHEN r.reminder='draft' THEN 'review'
+          WHEN r.reminder='approved' THEN 'approved'
+          ELSE 'closed'
+        END AS stage
+    FROM demo_document_requests r
+    JOIN cases c ON c.id=r.case_id
+)
+"""
+
+
+def reminder_queue(c, stage, page=1):
+    if stage not in QUEUE_STATES or not isinstance(page, int) or page < 1:
+        raise ValueError("Invalid reminder queue filter.")
+    counts = dict.fromkeys(QUEUE_STATES, 0)
+    for row in c.execute(_QUEUE_CLASSIFY + "SELECT stage, count(*) AS n FROM queue GROUP BY stage"):
+        counts[row["stage"]] = row["n"]
+    max_page = max(1, (counts[stage] + QUEUE_PAGE_SIZE - 1) // QUEUE_PAGE_SIZE)
+    page = min(page, max_page)
+    rows = c.execute(_QUEUE_CLASSIFY + """
+        SELECT * FROM queue WHERE stage=?
+        ORDER BY due_on ASC, id ASC LIMIT ? OFFSET ?
+    """, (stage, QUEUE_PAGE_SIZE, (page-1)*QUEUE_PAGE_SIZE)).fetchall()
+    return rows, counts, page, max_page
+
+
 def _active(c, case_id):
     row = c.execute("SELECT status FROM cases WHERE id=?", (case_id,)).fetchone()
     if row is None:

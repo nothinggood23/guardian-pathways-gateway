@@ -66,3 +66,11 @@ government records or operate this as a service for real participants.
 The two new SQLite tables are additive. Standard database backups include
 the fictional attachments; protect copies of the demo database accordingly.
 No contacts are imported from the separate Android app.
+
+From **Menu → Reminder queue**, administrators and case managers can review
+all fictional document reminders in one place. The queue shows items needing
+review, approved items, and closed items, with 25 rows per page and a shortcut
+to each participant workspace. Approving a draft only displays it in the demo
+portal once due. A received document or completed participant no longer needs
+active follow-up. The finance role and participant accounts cannot access the
+staff queue.
