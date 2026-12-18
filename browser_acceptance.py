@@ -90,6 +90,13 @@ with sync_playwright() as p:
         page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
         page.get_by_role("button",name="Add test participant").click()
         assert page.get_by_role("heading",name="Participants").is_visible()
+        # Server-side search works without JavaScript and can be cleared.
+        page.get_by_role("searchbox",name="Search participants").fill("DEMO-71" if label=="desktop" else "DEMO-72")
+        page.get_by_role("button",name="Search",exact=True).click()
+        assert page.locator("section a[href^='/case/']").count()==1
+        assert ("DEMO-71" if label=="desktop" else "DEMO-72") in page.locator("body").inner_text()
+        page.get_by_role("link",name="Clear").click()
+        assert page.locator("section a[href^='/case/']").count()>=1
         case_link=page.locator("section a[href^='/case/']").last
         case_link.click()
         assert page.get_by_role("heading").count()>=1
