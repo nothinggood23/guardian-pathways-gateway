@@ -29,7 +29,7 @@ class HTTPTests(unittest.TestCase):
             else:
                 self.assertEqual(c.get('/').status_code,302)
                 self.assertIn(b'action=/simulate',c.get('/finance').data)
-                self.assertIn(b'Record simulated transaction',c.get('/finance').data)
+                self.assertIn(b'Add a test payment',c.get('/finance').data)
             self.assertEqual(c.get(denied).status_code,403)
             self.assertEqual(c.get('/staff').status_code,403)
         admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
