@@ -1,0 +1,87 @@
+name: Android Chrome fictional Gateway smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/mobile-first-guardian]
+    paths:
+      - '.github/workflows/android-chrome-smoke.yml'
+      - 'android_chrome_smoke.py'
+permissions:
+  contents: read
+jobs:
+  android-chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      ANDROID_ARTIFACTS: android-browser-artifacts
+      ANDROID_FIXTURE_URL: http://127.0.0.1:18000
+      ANDROID_CHROME_CDP: http://127.0.0.1:9222
+      CHROME_PACKAGE: com.android.chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt playwright
+      - name: Start disposable synthetic server and Android emulator
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_ARTIFACTS"
+          export SECRET_KEY=browser-only-fixture-secret HTTPS=0 ADMIN_USERNAME=admin
+          export DATABASE="$RUNNER_TEMP/android-fixture.sqlite"
+          export ADMIN_PASSWORD_HASH="$(python -c 'from werkzeug.security import generate_password_hash; print(generate_password_hash("browser-test-password"))')"
+          gunicorn --workers 1 --bind 127.0.0.1:18000 app:app > "$RUNNER_TEMP/gateway-android-server.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/gateway-android-server.pid"
+          curl --retry 15 --retry-connrefused --retry-delay 1 --fail --silent "$ANDROID_FIXTURE_URL/health"
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          image='system-images;android-35;google_apis_playstore;x86_64'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "$image"
+          echo no | "$sdk/avdmanager" create avd --force --name gateway-android-fixture --package "$image" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd gateway-android-fixture -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/gateway-emulator.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/gateway-emulator.pid"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          serial=emulator-5580
+          timeout 155 "$adb" -s "$serial" wait-for-device
+          for attempt in {1..120}; do
+            if [[ "$("$adb" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          "$adb" -s "$serial" shell wm dismiss-keyguard
+          "$adb" -s "$serial" shell pm path "$CHROME_PACKAGE"
+          "$adb" -s "$serial" shell getprop ro.build.version.release > "$ANDROID_ARTIFACTS/android-version.txt"
+          "$adb" -s "$serial" shell dumpsys package "$CHROME_PACKAGE" | awk '/versionName=/ && !found {print; found=1}' > "$ANDROID_ARTIFACTS/chrome-package.txt"
+          "$adb" -s "$serial" reverse tcp:18000 tcp:18000
+          "$adb" -s "$serial" forward tcp:9222 localabstract:chrome_devtools_remote
+          # Only on this isolated test AVD, with no Google account or real data.
+          "$adb" -s "$serial" shell am set-debug-app "$CHROME_PACKAGE"
+          "$adb" -s "$serial" shell 'echo "chrome --disable-fre --no-default-browser-check" > /data/local/tmp/chrome-command-line'
+          "$adb" -s "$serial" shell am force-stop "$CHROME_PACKAGE"
+          "$adb" -s "$serial" shell am start -a android.intent.action.VIEW -d "$ANDROID_FIXTURE_URL/login" -p "$CHROME_PACKAGE"
+          curl --retry 30 --retry-all-errors --retry-delay 2 --fail --silent "$ANDROID_CHROME_CDP/json/version"
+      - name: Verify staff web workflow in Android Chrome
+        run: python android_chrome_smoke.py
+      - name: Gather synthetic evidence
+        if: always()
+        run: |
+          mkdir -p "$ANDROID_ARTIFACTS"
+          for f in gateway-emulator.log gateway-android-server.log; do
+            if [[ -f "$RUNNER_TEMP/$f" ]]; then cp "$RUNNER_TEMP/$f" "$ANDROID_ARTIFACTS/"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-chrome-fixture-evidence
+          path: android-browser-artifacts/
+      - name: Shut down disposable services
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5580 emu kill || true
+          if [[ -f "$RUNNER_TEMP/gateway-android-server.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/gateway-android-server.pid")" || true
+          fi
