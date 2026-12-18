@@ -340,8 +340,7 @@ with sync_playwright() as p:
             page.set_viewport_size({"width":width,"height":844})
             for route in ["/login","/", "/staff", "/staff/password", "/staff/mfa", "/finance", "/case/1"]:
                 response=page.goto(BASE+route)
-                if response.status != 200:
-                    continue
+                assert response.status == 200, f"Expected accessible demo route {route}: {response.status}"
                 overflow=page.evaluate("""() => ({
                     scroll: document.documentElement.scrollWidth,
                     client: document.documentElement.clientWidth
@@ -367,8 +366,7 @@ with sync_playwright() as p:
         if axe_script:
             for route in ["/login", "/", "/staff", "/staff/password", "/finance", "/case/1"]:
                 response=page.goto(BASE+route)
-                if response.status != 200:
-                    continue
+                assert response.status == 200, f"Expected accessible demo route {route}: {response.status}"
                 metadata=page.evaluate("""() => ({
                     url: location.href, title: document.title,
                     lang: document.documentElement.lang,
