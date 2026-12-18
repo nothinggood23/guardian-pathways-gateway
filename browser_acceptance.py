@@ -109,6 +109,27 @@ with sync_playwright() as p:
             if slug=="mfa-setup":
                 page.locator("code").evaluate("(el) => { el.textContent = '[REDACTED TEST SECRET]'; }")
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
+        page.goto(BASE+"/")
+        search_form.get_by_role("combobox",name="Status filter").select_option("Active")
+        search_form.get_by_role("combobox",name="Sort participants").select_option("newest")
+        search_form.get_by_role("searchbox").fill("Fictional")
+        search_form.get_by_role("button",name="Search",exact=True).click()
+        private=page.get_by_role("group",name="My saved views")
+        private.get_by_role("button",name="Save current filters").click()
+        assert search_form.get_by_role("searchbox").input_value()==""
+        assert private.get_by_role("link",name="Active · Recently added").count()==1
+        assert "q=" not in private.get_by_role("link",name="Active · Recently added").get_attribute("href")
+        page.goto(BASE+"/")
+        private.get_by_role("link",name="Active · Recently added").click()
+        assert search_form.get_by_role("combobox",name="Status filter").input_value()=="Active"
+        assert search_form.get_by_role("combobox",name="Sort participants").input_value()=="newest"
+        if label=="mobile":
+            page.set_viewport_size({"width":320,"height":640})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+            target=private.get_by_role("button",name="Remove view: Active · Recently added").bounding_box()
+            assert target and target["height"]>=44
+            page.set_viewport_size(viewport)
+        private.screenshot(path=str(OUT/f"{label}-directory-saved-views.png"))
         # The preceding viewport leaves a draft, then another staff member edits the case.
         page.goto(BASE+"/case/1")
         if label=="mobile":
@@ -173,6 +194,17 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Sign in").click()
         page.wait_for_url(BASE+"/")
         assert page.get_by_role("heading",name="Participants").is_visible()
+        private=page.get_by_role("group",name="My saved views")
+        assert private.get_by_text("No views saved for this account.").is_visible()
+        assert private.get_by_role("link",name="Active · Recently added").count()==0
+        search_form.get_by_role("combobox",name="Status filter").select_option("Pending")
+        search_form.get_by_role("combobox",name="Sort participants").select_option("name")
+        search_form.get_by_role("button",name="Search",exact=True).click()
+        private.get_by_role("button",name="Save current filters").click()
+        assert private.get_by_role("link",name="Pending · Name A–Z").is_visible()
+        private.get_by_role("button",name="Remove view: Pending · Name A–Z").click()
+        assert private.get_by_text("No views saved for this account.").is_visible()
+        search_form.get_by_role("link",name="Clear participant search").click()
         # Navigation must not advertise routes denied to case managers.
         case_menu=page.locator(".guardian-nav summary")
         case_menu.click()

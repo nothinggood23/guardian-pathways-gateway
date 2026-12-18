@@ -129,3 +129,36 @@ class CaseRecordsTests(unittest.TestCase):
         case_records.assign(self.db,self.case,*admin,"worker",True)
         self.assertIsNone(case_records.view(self.db,self.case,*worker,now=expiry)[1])
         self.assertEqual(case_records.view(self.db,self.case,*admin,now=expiry)[0]["label"],"Worker reviewed")
+
+    def test_directory_view_isolation_and_choice_validation(self):
+        case_records.initialize(self.db)
+        admin=self.actor("admin")
+        worker=self.actor("worker")
+        billing=self.actor("billing")
+        case_records.change_directory_view(self.db,*admin,"Active","name",save=True)
+        case_records.change_directory_view(self.db,*admin,"Active","name",save=True)
+        self.assertEqual([tuple(r) for r in case_records.directory_views(self.db,*admin)],[("Active","name")])
+        self.assertFalse(case_records.directory_views(self.db,*worker))
+        case_records.change_directory_view(self.db,*worker,"Active","name",save=False)
+        self.assertEqual(len(case_records.directory_views(self.db,*admin)),1)
+        with self.assertRaises(PermissionError):
+            case_records.change_directory_view(self.db,*billing,"Active","name",save=True)
+        with self.assertRaises(ValueError):
+            case_records.change_directory_view(self.db,*worker,"Active","unknown sort",save=True)
+        with ledger.transaction(self.db) as c:
+            self.assertEqual([x[1] for x in c.execute("PRAGMA table_info(directory_views)")],
+                             ["username","status","sort"])
+        case_records.change_directory_view(self.db,*admin,"Active","name",save=False)
+        self.assertFalse(case_records.directory_views(self.db,*admin))
+
+    def test_directory_filters_sort_only_eligible_rows_and_keep_ties_stable(self):
+        rows=[{"id":3,"name":"Alpha","status":"Active","agreement":"DEMO-3"},
+              {"id":5,"name":"Bravo","status":"Completed","agreement":"DEMO-5"},
+              {"id":2,"name":"alpha","status":"Active","agreement":"DEMO-2"},
+              {"id":4,"name":"Zulu","status":"Active","agreement":"DEMO-4"}]
+        def ids(query,status,sort):
+            return [p["id"] for p in case_records.directory_filter(rows,query,status,sort)]
+        self.assertEqual(ids("","Active","name"),[2,3,4])
+        self.assertEqual(ids("","Active","newest"),[4,3,2])
+        self.assertEqual(ids("demo-3","Active","case"),[3])
+        self.assertEqual(ids("alpha","Completed","case"),[])

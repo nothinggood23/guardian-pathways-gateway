@@ -38,6 +38,11 @@ SCHEMA = (
         expires_at INTEGER NOT NULL,
         PRIMARY KEY(case_id,username))""",
     "CREATE INDEX IF NOT EXISTS case_label_drafts_expiry ON case_label_drafts(expires_at)",
+    """CREATE TABLE IF NOT EXISTS directory_views(
+        username TEXT NOT NULL REFERENCES staff_accounts(username),
+        status TEXT NOT NULL CHECK(status IN ('all','Pending','Active','Completed')),
+        sort TEXT NOT NULL CHECK(sort IN ('case','newest','name')),
+        PRIMARY KEY(username,status,sort))""",
 )
 
 
@@ -172,3 +177,39 @@ def assign(path,case_id,username,version,worker,grant):
         if changed:
             c.execute("INSERT INTO audit(action,target) VALUES(?,?)",
                       (f"fictional case assignment {'granted' if grant else 'removed'}: {worker}",case_id))
+
+DIRECTORY_STATUSES={"all":"All statuses","Pending":"Pending","Active":"Active","Completed":"Completed"}
+DIRECTORY_SORTS={"case":"Case order","newest":"Recently added","name":"Name A–Z"}
+
+
+def directory_filter(rows, query, status, sort):
+    result=[p for p in rows if (status=="all" or p["status"]==status)
+            and (not query or any(query in str(p[k]).casefold() for k in ("name","status","agreement")))]
+    if sort=="name":
+        return sorted(result,key=lambda p:(str(p["name"]).casefold(),p["id"]))
+    return sorted(result,key=lambda p:p["id"],reverse=sort=="newest")
+
+
+def _directory_staff(c, username, version):
+    if _staff(c,username,version) not in ("admin","case_manager"):
+        raise PermissionError
+
+
+def directory_views(path, username, version):
+    with ledger.transaction(path) as c:
+        _directory_staff(c,username,version)
+        return c.execute("SELECT status,sort FROM directory_views WHERE username=? ORDER BY status,sort",
+                         (username,)).fetchall()
+
+
+def change_directory_view(path, username, version, status, sort, *, save):
+    if status not in DIRECTORY_STATUSES or sort not in DIRECTORY_SORTS:
+        raise ValueError("Invalid directory view")
+    with ledger.transaction(path) as c:
+        _directory_staff(c,username,version)
+        if save:
+            c.execute("INSERT OR IGNORE INTO directory_views(username,status,sort) VALUES(?,?,?)",
+                      (username,status,sort))
+        else:
+            c.execute("DELETE FROM directory_views WHERE username=? AND status=? AND sort=?",
+                      (username,status,sort))

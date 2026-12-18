@@ -32,7 +32,7 @@ class HTTPTests(unittest.TestCase):
                 self.assertIn(b'action=/simulate',c.get('/finance').data)
                 self.assertIn(b'Add a test payment',c.get('/finance').data)
                 with c.session_transaction() as sess: finance_csrf=sess['csrf']
-                for route in ('/enroll/review','/enroll'):
+                for route in ('/enroll/review','/enroll','/directory/view'):
                     self.assertEqual(c.post(route,data={'csrf':finance_csrf,'number':'700123','status':'Active'}).status_code,403)
             self.assertEqual(c.get(denied).status_code,403)
             self.assertEqual(c.get('/staff').status_code,403)
@@ -120,6 +120,7 @@ class HTTPTests(unittest.TestCase):
             ('/reverse',{'entry':'1','token':'unauthorized'}),
             ('/enroll',{'number':'999','status':'Pending'}),
             ('/enroll/review',{'number':'999','status':'Pending'}),
+            ('/directory/view',{'operation':'save','status':'Active','sort':'name'}),
             ('/staff/disable',{'username':'admin'}),
         ]:
             self.assertEqual(c.post(path,data=data).status_code,403)

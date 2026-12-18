@@ -1,5 +1,5 @@
 import os,secrets,hmac,sqlite3,hashlib
-from flask import Flask,request,session,redirect,render_template_string,abort
+from flask import Flask,request,session,redirect,render_template_string,abort,url_for
 from werkzeug.security import check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 import ledger,enrollment,accounts,finance,staff,totp,case_records
@@ -42,6 +42,18 @@ form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{
 .guardian-review button[value=edit]:hover{background:#304967}
 .guardian-review>a{display:inline-flex;align-items:center;min-height:44px}
 @media(max-width:600px){.guardian-review dl{grid-template-columns:1fr}}
+
+.guardian-directory-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;flex:1 1 100%}
+.guardian-directory-filter label{display:block;color:var(--muted);font-size:.9rem}
+.guardian-directory-filter select{width:100%;margin:4px 0 0}
+.guardian-saved-views{border:1px solid var(--line);border-radius:12px;padding:14px;background:#112239;margin-bottom:12px}
+.guardian-saved-views h3,.guardian-saved-views p{margin:0 0 6px}.guardian-saved-views h3{font-size:1rem}
+.guardian-saved-views p{font-size:.9rem}.guardian-saved-views ul{padding:0;list-style:none;margin:8px 0}
+.guardian-saved-views li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;padding:5px 0;border-top:1px solid var(--line)}
+.guardian-saved-views li a{display:inline-flex;align-items:center;min-height:44px}
+.guardian-saved-views li form{margin:0}.guardian-view-remove{background:#213750;color:var(--ink);border:1px solid #62748c}
+.guardian-view-remove:hover{background:#304967}
+@media(max-width:390px){.guardian-directory-filter{grid-template-columns:1fr}}
 </style>"""
 @app.before_request
 def guard():
@@ -52,7 +64,7 @@ def guard():
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
   if not role: session.clear(); abort(401)
   if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
-  if request.endpoint in ('enroll','enroll_review','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
+  if request.endpoint in ('enroll','enroll_review','directory_view','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
   if request.endpoint in ('staff_admin','staff_disable','staff_reset','profile_assignment') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
 @app.get('/health')
@@ -108,17 +120,25 @@ def home(enrollment_error=None, enrollment_number="", enrollment_status="Pending
  session.setdefault('csrf',secrets.token_hex(32))
  query=request.args.get('q','').strip()[:100].casefold()
  if session.get('role')=='finance_officer': return redirect('/finance')
+ status_filter=request.args.get('status','all')
+ sort_filter=request.args.get('sort','case')
+ if status_filter not in case_records.DIRECTORY_STATUSES: status_filter='all'
+ if sort_filter not in case_records.DIRECTORY_SORTS: sort_filter='case'
+ try: saved_views=case_records.directory_views(DB,session.get('username'),session.get('staff_version'))
+ except PermissionError: abort(403)
+ directory=dict(status_filter=status_filter,sort_filter=sort_filter,saved_views=saved_views,
+                view_statuses=case_records.DIRECTORY_STATUSES,view_sorts=case_records.DIRECTORY_SORTS)
  if session.get('role')=='case_manager':
   with ledger.transaction(DB) as c: cases=c.execute('SELECT id,name,status,agreement FROM cases ORDER BY id').fetchall()
-  if query: cases=[p for p in cases if any(query in str(p[k]).casefold() for k in ('name','status','agreement'))]
-  return render_template_string(STYLE+ENROLL_FORM+"""<h1 id="participants-panel" tabindex="-1">Participants</h1><a href='/staff/password'>Change password</a> · <a href='/staff/mfa'>Authenticator setup</a><p>Fictional demo cases only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><form method=get action="/#participants-panel" role=search aria-label="Participant directory" class="guardian-search"><label for=participant-search>Search participants</label><input id=participant-search type=search name=q maxlength=100 aria-describedby=participant-search-help value="{{request.args.get('q','')|e}}" placeholder="Name, status, or case reference"><button>Search</button><a href="/#participants-panel" aria-label="Clear participant search">Clear</a></form><p id=participant-search-help class="guardian-search-help">Search fictional records by name, status, or case reference.</p><p class="guardian-search-results" role=status>{{cases|length}} matching fictional participant{% if cases|length != 1 %}s{% endif %}</p><section>{% for p in cases %}<article class="guardian-participant"><a href='/case/{{p.id}}'>{{p.name}}</a><span class="guardian-status">{{p.status}}</span><small>{{p.agreement}}</small></article>{% else %}<p role="status" class="guardian-empty">No matching fictional participants. Try another name, status, or case reference.</p>{% endfor %}</section>{{ enroll_form(enrollment_error,enrollment_number,enrollment_status) }}""",cases=cases,enrollment_error=enrollment_error,enrollment_number=enrollment_number,enrollment_status=enrollment_status)
+  cases=case_records.directory_filter(cases,query,status_filter,sort_filter)
+  return render_template_string(STYLE+ENROLL_FORM+DIRECTORY_TOOLS+"""<h1 id="participants-panel" tabindex="-1">Participants</h1><a href='/staff/password'>Change password</a> · <a href='/staff/mfa'>Authenticator setup</a><p>Fictional demo cases only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><form method=get action="/#participants-panel" role=search aria-label="Participant directory" class="guardian-search"><label for=participant-search>Search participants</label><input id=participant-search type=search name=q maxlength=100 aria-describedby=participant-search-help value="{{request.args.get('q','')|e}}" placeholder="Name, status, or case reference">{{ directory_filters(status_filter,sort_filter,view_statuses,view_sorts) }}<button>Search</button><a href="/#participants-panel" aria-label="Clear participant search">Clear</a></form>{{ directory_saved(saved_views,status_filter,sort_filter,view_statuses,view_sorts) }}<p id=participant-search-help class="guardian-search-help">Search fictional records by name, status, or case reference.</p><p class="guardian-search-results" role=status>{{cases|length}} matching fictional participant{% if cases|length != 1 %}s{% endif %}</p><section>{% for p in cases %}<article class="guardian-participant"><a href='/case/{{p.id}}'>{{p.name}}</a><span class="guardian-status">{{p.status}}</span><small>{{p.agreement}}</small></article>{% else %}<p role="status" class="guardian-empty">No matching fictional participants. Try another name, status, or case reference.</p>{% endfor %}</section>{{ enroll_form(enrollment_error,enrollment_number,enrollment_status) }}""",cases=cases,enrollment_error=enrollment_error,enrollment_number=enrollment_number,enrollment_status=enrollment_status,**directory)
  with ledger.transaction(DB) as c:
   cases=c.execute('SELECT * FROM cases ORDER BY id').fetchall()
-  if query: cases=[p for p in cases if any(query in str(p[k]).casefold() for k in ('name','status','agreement'))]
+  cases=case_records.directory_filter(cases,query,status_filter,sort_filter)
   obligations=[dict(r,balance=ledger.balance(c,r['id'])) for r in c.execute('SELECT * FROM obligations ORDER BY id')]
   entries=c.execute('SELECT * FROM entries ORDER BY id DESC').fetchall()
   audit=c.execute('SELECT * FROM audit ORDER BY id DESC').fetchall()
- return render_template_string(STYLE+ENROLL_FORM+HOME,cases=cases,enrollment_error=enrollment_error,enrollment_number=enrollment_number,enrollment_status=enrollment_status,obligations=obligations,entries=entries,audit=audit,token=secrets.token_hex(24),total=sum(r['balance'] for r in obligations),reversed_ids={r['reversal'] for r in entries})
+ return render_template_string(STYLE+ENROLL_FORM+DIRECTORY_TOOLS+HOME,cases=cases,enrollment_error=enrollment_error,enrollment_number=enrollment_number,enrollment_status=enrollment_status,obligations=obligations,entries=entries,audit=audit,token=secrets.token_hex(24),total=sum(r['balance'] for r in obligations),reversed_ids={r['reversal'] for r in entries},**directory)
 ENROLL_FORM="""{% macro enroll_form(error, number, status) -%}
 <form id="fictional-enrollment" method=post action=/enroll/review class="guardian-enroll" aria-labelledby="enroll-heading">
 <h3 id="enroll-heading">Fictional enrollment</h3>
@@ -136,7 +156,43 @@ ENROLL_FORM="""{% macro enroll_form(error, number, status) -%}
 </form>
 {%- endmacro %}"""
 
-HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds or government affiliation.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><nav class="guardian-jump" aria-label="Dashboard sections"><a href="#participants-panel">Participants</a><a href="#plans-panel">Payment plans</a><a href="#transactions-panel">Transactions</a><a href="#activity-panel">Activity</a></nav><section><h2>At a glance</h2><div class="guardian-overview"><div class="guardian-metric"><strong>{{cases|length}}</strong><span>Fictional cases shown</span></div><div class="guardian-metric"><strong>{{total|money}}</strong><span>Simulated outstanding balance</span></div></div><p class="guardian-overview-links"><a href=/finance>Financial overview</a> · <a href=/staff>Team management</a> · <a href=/staff/password>Change password</a> · <a href=/staff/mfa>Authenticator setup</a></p></section><section id="participants-panel" tabindex="-1" aria-labelledby="participants-heading"><h2 id="participants-heading">Participants</h2><form method=get action="/#participants-panel" role=search aria-label="Participant directory" class="guardian-search"><label for=participant-search>Search participants</label><input id=participant-search type=search name=q maxlength=100 aria-describedby=participant-search-help value="{{request.args.get('q','')|e}}" placeholder="Name, status, or case reference"><button>Search</button><a href="/#participants-panel" aria-label="Clear participant search">Clear</a></form><p id=participant-search-help class="guardian-search-help">Search fictional records by name, status, or case reference.</p><p class="guardian-search-results" role=status>{{cases|length}} matching fictional participant{% if cases|length != 1 %}s{% endif %}</p>{% for p in cases %}<article class="guardian-participant"><a href='/case/{{p.id}}'>{{p.name}}</a><span class="guardian-status">{{p.status}}</span><small>{{p.agreement}}</small></article>{% else %}<p role="status" class="guardian-empty">No matching fictional participants. Try another name, status, or case reference.</p>{% endfor %}{{ enroll_form(enrollment_error,enrollment_number,enrollment_status) }}</section><section id="plans-panel" tabindex="-1" aria-labelledby="plans-panel-heading"><h2 id="plans-panel-heading">Payment plans</h2>{% for o in obligations %}<article>Case {{o.case_id}} · {{o.category}} · {{o.balance|money}} remaining</article>{% endfor %}<form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select aria-label=&quot;Obligation&quot; name=obligation>{% for o in obligations %}<option value={{o.id}}>Case {{o.case_id}} / {{o.category}}</option>{% endfor %}</select><input aria-label=&quot;Amount in cents&quot; type=number name=cents min=1 required><button>Add test payment</button></form></section><section id="transactions-panel" tabindex="-1" aria-labelledby="transactions-panel-heading"><h2 id="transactions-panel-heading">Transaction history</h2>{% for e in entries %}<article>Test payment #{{e.id}} · {{e.cents|money}} · {{e.created}} {% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse</button></form>{% endif %}</article>{% endfor %}</section><section id="activity-panel" tabindex="-1" aria-labelledby="activity-panel-heading"><h2 id="activity-panel-heading">Activity log</h2>{% for a in audit %}<article>{{a.action}} · {{a.target}} · {{a.created}}</article>{% endfor %}</section>"""
+DIRECTORY_TOOLS="""{% macro directory_filters(status, sort, statuses, sorts) -%}
+<div class="guardian-directory-filter">
+<div><label for="participant-status">Status filter</label><select id="participant-status" name=status>
+{% for key,title in statuses.items() %}<option value="{{key}}"{% if key==status %} selected{% endif %}>{{title}}</option>{% endfor %}
+</select></div><div><label for="participant-sort">Sort participants</label><select id="participant-sort" name=sort>
+{% for key,title in sorts.items() %}<option value="{{key}}"{% if key==sort %} selected{% endif %}>{{title}}</option>{% endfor %}
+</select></div></div>
+{%- endmacro %}
+{% macro directory_saved(views,status,sort,statuses,sorts) -%}
+<div class="guardian-saved-views" role="group" aria-labelledby="saved-views-title">
+<h3 id="saved-views-title">My saved views</h3>
+<p>Save an applied status and sort for your account. Search text is not saved.</p>
+<form method=post action="/directory/view">
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=status value="{{status}}"><input type=hidden name=sort value="{{sort}}">
+<button name=operation value=save>Save current filters</button>
+</form>
+{% if views %}<ul>{% for v in views %}{% set label=statuses[v.status] ~ " · " ~ sorts[v.sort] %}
+<li><a href="{{url_for('home',status=v.status,sort=v.sort)}}#participants-panel">{{label}}</a>
+<form method=post action="/directory/view">
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=status value="{{v.status}}"><input type=hidden name=sort value="{{v.sort}}">
+<button class="guardian-view-remove" name=operation value=remove aria-label="Remove view: {{label}}">Remove</button>
+</form></li>{% endfor %}</ul>{% else %}<p>No views saved for this account.</p>{% endif %}
+</div>
+{%- endmacro %}"""
+
+@app.post('/directory/view')
+def directory_view():
+ status=request.form.get('status')
+ sort=request.form.get('sort')
+ operation=request.form.get('operation')
+ if operation not in ('save','remove'): abort(400)
+ try: case_records.change_directory_view(DB,session.get('username'),session.get('staff_version'),status,sort,save=operation=='save')
+ except PermissionError: abort(403)
+ except ValueError: abort(400)
+ return redirect(url_for('home',status=status,sort=sort)+'#participants-panel')
+
+HOME="""<h1>Guardian Pathways</h1><p>FICTIONAL SIMULATION ONLY — no real funds or government affiliation.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><nav class="guardian-jump" aria-label="Dashboard sections"><a href="#participants-panel">Participants</a><a href="#plans-panel">Payment plans</a><a href="#transactions-panel">Transactions</a><a href="#activity-panel">Activity</a></nav><section><h2>At a glance</h2><div class="guardian-overview"><div class="guardian-metric"><strong>{{cases|length}}</strong><span>Fictional cases shown</span></div><div class="guardian-metric"><strong>{{total|money}}</strong><span>Simulated outstanding balance</span></div></div><p class="guardian-overview-links"><a href=/finance>Financial overview</a> · <a href=/staff>Team management</a> · <a href=/staff/password>Change password</a> · <a href=/staff/mfa>Authenticator setup</a></p></section><section id="participants-panel" tabindex="-1" aria-labelledby="participants-heading"><h2 id="participants-heading">Participants</h2><form method=get action="/#participants-panel" role=search aria-label="Participant directory" class="guardian-search"><label for=participant-search>Search participants</label><input id=participant-search type=search name=q maxlength=100 aria-describedby=participant-search-help value="{{request.args.get('q','')|e}}" placeholder="Name, status, or case reference">{{ directory_filters(status_filter,sort_filter,view_statuses,view_sorts) }}<button>Search</button><a href="/#participants-panel" aria-label="Clear participant search">Clear</a></form>{{ directory_saved(saved_views,status_filter,sort_filter,view_statuses,view_sorts) }}<p id=participant-search-help class="guardian-search-help">Search fictional records by name, status, or case reference.</p><p class="guardian-search-results" role=status>{{cases|length}} matching fictional participant{% if cases|length != 1 %}s{% endif %}</p>{% for p in cases %}<article class="guardian-participant"><a href='/case/{{p.id}}'>{{p.name}}</a><span class="guardian-status">{{p.status}}</span><small>{{p.agreement}}</small></article>{% else %}<p role="status" class="guardian-empty">No matching fictional participants. Try another name, status, or case reference.</p>{% endfor %}{{ enroll_form(enrollment_error,enrollment_number,enrollment_status) }}</section><section id="plans-panel" tabindex="-1" aria-labelledby="plans-panel-heading"><h2 id="plans-panel-heading">Payment plans</h2>{% for o in obligations %}<article>Case {{o.case_id}} · {{o.category}} · {{o.balance|money}} remaining</article>{% endfor %}<form method=post action=/simulate><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=token value='{{token}}'><select aria-label=&quot;Obligation&quot; name=obligation>{% for o in obligations %}<option value={{o.id}}>Case {{o.case_id}} / {{o.category}}</option>{% endfor %}</select><input aria-label=&quot;Amount in cents&quot; type=number name=cents min=1 required><button>Add test payment</button></form></section><section id="transactions-panel" tabindex="-1" aria-labelledby="transactions-panel-heading"><h2 id="transactions-panel-heading">Transaction history</h2>{% for e in entries %}<article>Test payment #{{e.id}} · {{e.cents|money}} · {{e.created}} {% if e.cents>0 and e.id not in reversed_ids %}<form method=post action=/reverse><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=entry value='{{e.id}}'><input type=hidden name=token value='{{token}}-{{e.id}}'><button>Reverse</button></form>{% endif %}</article>{% endfor %}</section><section id="activity-panel" tabindex="-1" aria-labelledby="activity-panel-heading"><h2 id="activity-panel-heading">Activity log</h2>{% for a in audit %}<article>{{a.action}} · {{a.target}} · {{a.created}}</article>{% endfor %}</section>"""
 @app.post('/simulate')
 def simulate():
  try: ledger.record(DB,int(request.form['obligation']),int(request.form['cents']),request.form['token'])
