@@ -247,6 +247,52 @@ class HTTPTests(unittest.TestCase):
                              ['Pending','Active','Completed'])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit WHERE action='demo status change' AND target=?",(cid,)).fetchone()[0],2)
 
+    def test_status_requirements_and_credentials_obey_current_assignment(self):
+        import accounts,enrollment,ledger,staff
+        path=os.environ["DATABASE"]
+        cid=enrollment.create(path,772815,"Pending")
+        staff.create(path,"scoped_worker","scoped-worker-password","case_manager")
+        worker=self.app.test_client()
+        admin=self.app.test_client()
+        for client,user,password in ((worker,"scoped_worker","scoped-worker-password"),
+                                     (admin,"admin","demo-test-password")):
+            token=self.csrf(client,"/login")
+            self.assertEqual(client.post("/login",data={"csrf":token,"username":user,
+                "password":password}).status_code,302)
+        with worker.session_transaction() as s: wtoken=s["csrf"]
+        with admin.session_transaction() as s: atoken=s["csrf"]
+        case=f"/case/{cid}"
+
+        def assign(operation):
+            self.assertEqual(admin.post(case+"/assignment",data={"csrf":atoken,
+                "operation":operation,"manager":"scoped_worker"}).status_code,302)
+
+        def check_edits(expected_status, milestone_status, password_status, expected="Pending"):
+            self.assertEqual(worker.post(case,data={"csrf":wtoken,"expected":expected,
+                "status":"Active"}).status_code,expected_status)
+            self.assertEqual(worker.post(case,data={"csrf":wtoken,"kind":"Orientation"}).status_code,milestone_status)
+            self.assertEqual(worker.post(case+"/credentials",data={"csrf":wtoken,
+                "password":"fixture-scoped-password"}).status_code,password_status)
+
+        result=worker.get(case)
+        self.assertEqual(result.status_code,200)
+        self.assertNotIn(b'id="profile-case-status"',result.data)
+        self.assertNotIn(b'New demo portal password',result.data)
+        check_edits(403,403,403)
+        self.assertIsNone(accounts.authenticate(path,cid,"fixture-scoped-password"))
+        assign("grant")
+        self.assertIn(b'id="profile-case-status"',worker.get(case).data)
+        check_edits(302,302,302)
+        proof=accounts.authenticate(path,cid,"fixture-scoped-password")
+        self.assertIsNotNone(proof)
+        assign("remove")
+        check_edits(403,403,403,expected="Active")
+        self.assertEqual(accounts.authenticate(path,cid,"fixture-scoped-password"),proof)
+        with ledger.transaction(path) as db:
+            for action in ("demo status change","demo requirement completed","demo credential reset"):
+                self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE target=? AND action=?",
+                                            (cid,action)).fetchone()[0],1,action)
+
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)

@@ -2,6 +2,7 @@
 from hmac import compare_digest
 
 import ledger
+from case_records import require_case_assignment
 STATUSES=('Pending','Active','Completed')
 REQUIREMENTS=('Orientation','Education','Completion review')
 class DuplicateEnrollment(ValueError):
@@ -49,7 +50,8 @@ def create(path,number,status,*,actor=None):
         return i
 def update(path,i,status,*,expected=None,actor=None):
     with ledger.transaction(path) as c:
-        _authorize_editor(c,actor)
+        if actor is not None:
+            require_case_assignment(c,i,actor)
         r=c.execute('SELECT status FROM cases WHERE id=?',(i,)).fetchone()
         if not r or status not in STATUSES: raise ValueError('Invalid case or status')
         if expected is not None and expected!=r[0]: raise StatusConflict('Case status changed')
@@ -64,7 +66,8 @@ def update(path,i,status,*,expected=None,actor=None):
 def mark(path,i,kind,*,actor=None):
     if kind not in REQUIREMENTS: raise ValueError('Invalid requirement')
     with ledger.transaction(path) as c:
-        _authorize_editor(c,actor)
+        if actor is not None:
+            require_case_assignment(c,i,actor)
         r=c.execute('SELECT status FROM cases WHERE id=?',(i,)).fetchone()
         if not r or r[0]!='Active': raise ValueError('Case not active')
         if c.execute('UPDATE requirements SET done=1 WHERE case_id=? AND kind=? AND done=0',(i,kind)).rowcount:

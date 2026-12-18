@@ -42,3 +42,9 @@ form carries the status it displayed; stale submissions receive an explicit
 rows are committed together, with staff authorization and completion rules
 rechecked in the transaction. The behavior is simulation only; it produces
 no real-world compliance decision, notification, penalty, or payment.
+
+### Assignment boundary for existing case edits
+
+Enrollment and directory browsing retain the existing staff role rules. Once a fictional case exists, only administrators and its currently assigned case manager can change status, complete requirements, or provision/reset the demo portal password. Unassigned case managers retain the existing read-only profile view and see guidance instead of inactive write controls. No assignment is inferred on enrollment.
+
+Each write checks the current staff session and assignment inside the database transaction. Removing an assignment therefore stops writes from an already-open tab without changing the participant's account. The new permission boundary adds no database schema changes. The HTTP suite checks rejection, assignment, permitted operations, removal, credential stability and exact audit counts. The browser suite follows the same lifecycle and retains the stale-edit and completion checks.

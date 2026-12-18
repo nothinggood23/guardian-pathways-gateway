@@ -1,6 +1,7 @@
 """Local fictional accounts; no real identity data."""
 import hashlib,hmac,secrets
 import ledger
+from case_records import require_case_assignment
 
 def initialize(path):
     with ledger.transaction(path) as c:
@@ -9,10 +10,12 @@ def initialize(path):
 def digest(password,salt):
     return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 
-def provision(path,case_id,password):
+def provision(path,case_id,password,*,actor=None):
     if not 12<=len(password)<=128: raise ValueError('Use 12–128 characters')
     salt=secrets.token_hex(16); hashed=digest(password,salt)
     with ledger.transaction(path) as c:
+        if actor is not None:
+            require_case_assignment(c, case_id, actor)
         if not c.execute('SELECT 1 FROM cases WHERE id=?',(case_id,)).fetchone(): raise ValueError('Unknown case')
         c.execute('INSERT INTO demo_accounts VALUES(?,?,?,?) ON CONFLICT(case_id) DO UPDATE SET salt=excluded.salt,digest=excluded.digest,version=excluded.version',(case_id,salt,hashed,secrets.token_hex(32)))
         c.execute('INSERT INTO audit(action,target) VALUES(?,?)',('demo credential reset',case_id))

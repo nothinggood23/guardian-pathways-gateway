@@ -72,6 +72,25 @@ def _state(c, case_id, username, role):
             "editable": role == "admin" or bool(assigned)}
 
 
+def staff_case_scope(c, actor):
+    """Return None for admin or the authenticated manager's assignment identity."""
+    username, version = actor
+    role = _staff(c, username, version)
+    if role == "admin":
+        return None
+    if role != "case_manager":
+        raise PermissionError
+    return username
+
+
+def require_case_assignment(c, case_id, actor):
+    scope = staff_case_scope(c, actor)
+    if scope is not None and c.execute(
+        "SELECT 1 FROM case_assignments WHERE case_id=? AND username=?", (case_id, scope)
+    ).fetchone() is None:
+        raise PermissionError
+
+
 def read(path, case_id, username, session_version):
     with ledger.transaction(path) as c:
         return _state(c, case_id, username, _staff(c, username, session_version))

@@ -303,6 +303,19 @@ with sync_playwright() as p:
         directory_url=page.url
         review_case.click()
         profile_url=page.url.split("#",1)[0]
+        assert page.get_by_role("combobox",name="Case status").count()==0
+        assert page.get_by_text("An administrator must assign you",exact=False).is_visible()
+        admin_assignment=browser.new_context(viewport=viewport)
+        assign_page=admin_assignment.new_page()
+        assign_page.goto(BASE+"/login")
+        assign_page.get_by_label("Username",exact=True).fill("admin")
+        assign_page.get_by_label("Password",exact=True).fill("browser-test-password")
+        assign_page.get_by_role("button",name="Sign in").click()
+        assign_page.wait_for_url(BASE+"/")
+        assign_page.goto(profile_url)
+        assign_page.get_by_role("button",name="Assign "+manager,exact=True).click()
+        assert assign_page.get_by_role("button",name="Remove assignment for "+manager,exact=True).is_visible()
+        page.reload()
         older=context.new_page()
         older.goto(profile_url)
         for current in (page,older):
@@ -323,6 +336,10 @@ with sync_playwright() as p:
         assert page.get_by_text("Current fictional status: Completed").is_visible()
         assert page.get_by_role("button",name="Update case status").count()==0
         page.locator("#program-status").screenshot(path=str(OUT/f"{label}-status-completed.png"))
+        assign_page.get_by_role("button",name="Remove assignment for "+manager,exact=True).click()
+        page.reload()
+        assert page.get_by_role("combobox",name="Case status").count()==0
+        admin_assignment.close()
         page.goto(directory_url)
         # Server-side search works without JavaScript and can be cleared.
         clear=page.get_by_role("link",name="Clear participant search",exact=True)
@@ -354,13 +371,12 @@ with sync_playwright() as p:
         case_link=page.get_by_role("link",name="Fictional Participant "+("71" if label=="desktop" else "72"),exact=True)
         case_link.click()
         assert page.get_by_role("heading").count()>=1
-        assert page.get_by_role("combobox",name="Case status").input_value()=="Active"
+        assert page.get_by_text("Current fictional status: Active").is_visible()
+        assert page.get_by_role("combobox",name="Case status").count()==0
         assert page.get_by_role("button",name="Save display label").count()==0
         assert page.get_by_text("Only administrators and assigned case managers",exact=False).is_visible()
-        demo_secret=page.get_by_label("New demo portal password",exact=True)
-        assert demo_secret.get_attribute("autocomplete")=="new-password"
-        assert demo_secret.get_attribute("aria-describedby")=="demo-portal-password-help"
-        assert page.get_by_text("Do not reuse a real password.",exact=False).is_visible()
+        assert page.get_by_label("New demo portal password",exact=True).count()==0
+        assert page.get_by_text("Only administrators and assigned managers",exact=False).is_visible()
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
 
         # Role-denied routes must be rejected above, not silently omitted from the audit.
