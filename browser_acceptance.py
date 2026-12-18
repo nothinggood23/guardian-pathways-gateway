@@ -102,6 +102,14 @@ with sync_playwright() as p:
         clear=page.get_by_role("link",name="Clear")
         clear_box=clear.bounding_box()
         assert clear_box and clear_box["height"]>=44, f"Search Clear touch target too small: {clear_box}"
+        if label=="mobile":
+            search_box=page.get_by_role("searchbox",name="Search participants").bounding_box()
+            button_box=page.get_by_role("button",name="Search",exact=True).bounding_box()
+            assert search_box and button_box and clear_box
+            assert button_box["y"]>=search_box["y"]+search_box["height"]-1
+            assert clear_box["y"]>=button_box["y"]+button_box["height"]-1
+            assert clear_box["width"]>=search_box["width"]*.9
+
         page.get_by_role("searchbox",name="Search participants").fill("DEMO-000071" if label=="desktop" else "DEMO-000072")
         page.get_by_role("button",name="Search",exact=True).click()
         assert page.locator("section a[href^='/case/']").count()==1
