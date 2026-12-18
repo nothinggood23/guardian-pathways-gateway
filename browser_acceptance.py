@@ -109,8 +109,14 @@ with sync_playwright() as p:
             if slug=="mfa-setup":
                 page.locator("code").evaluate("(el) => { el.textContent = '[REDACTED TEST SECRET]'; }")
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
-        # Two independent tab views exercise stale-version recovery on a fictional label.
+        # The preceding viewport leaves a draft, then another staff member edits the case.
         page.goto(BASE+"/case/1")
+        if label=="mobile":
+            assert page.get_by_role("alert").get_by_text("This draft predates the current label",exact=False).is_visible()
+            assert page.get_by_label("Display label",exact=True).input_value()=="Private fictional draft desktop"
+            assert page.get_by_text("Current label: Assigned fictional case desktop",exact=True).is_visible()
+            page.get_by_role("button",name="Discard saved draft").click()
+        # Two independent tab views exercise stale-version recovery on a fictional label.
         other=context.new_page()
         other.goto(BASE+"/case/1")
         first=f"Demo label {label}"
@@ -129,6 +135,24 @@ with sync_playwright() as p:
         other.get_by_role("button",name="Save reviewed label").click()
         assert other.get_by_text(f"Current label: {draft}",exact=True).is_visible()
         other.close()
+        # A stored draft survives navigation and never changes the case until reviewed and saved.
+        page.goto(BASE+"/case/1")
+        original=page.locator("#saved-case-label").inner_text()
+        draft_name=f"Private fictional draft {label}"
+        page.get_by_label("Display label",exact=True).fill(draft_name)
+        page.get_by_role("button",name="Save private draft").click()
+        page.goto(BASE+"/")
+        page.goto(BASE+"/case/1")
+        assert page.locator("#saved-case-label").inner_text()==original
+        assert page.get_by_label("Display label",exact=True).input_value()==draft_name
+        assert page.get_by_text("Private saved draft:",exact=False).is_visible()
+        page.locator("#case-display-label").screenshot(path=str(OUT/f"{label}-private-draft.png"))
+        page.get_by_role("button",name="Discard saved draft").click()
+        assert page.get_by_text("Private saved draft:",exact=False).count()==0
+        assert page.locator("#saved-case-label").inner_text()==original
+        # Leave an admin-only draft so the next staff account can prove isolation.
+        page.get_by_label("Display label",exact=True).fill(draft_name)
+        page.get_by_role("button",name="Save private draft").click()
         # Exercise administrator account creation and role-based navigation.
         page.goto(BASE+"/staff")
         page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=username]").fill("browser_case_manager_"+label)
@@ -162,6 +186,8 @@ with sync_playwright() as p:
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
         page.goto(BASE+"/case/1")
+        assert page.get_by_text("Private saved draft:",exact=False).count()==0
+        assert "Private fictional draft" not in page.get_by_label("Display label",exact=True).input_value()
         page.get_by_label("Display label",exact=True).fill("Assigned fictional case "+label)
         page.get_by_role("button",name="Save display label").click()
         assert page.get_by_text("Current label: Assigned fictional case "+label).is_visible()

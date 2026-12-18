@@ -171,44 +171,60 @@ def profile(i):
 
 def profile_page(p,req,hist,error=None,draft=None):
  try:
-  state=case_records.read(DB,p['id'],session.get('username'),session.get('staff_version'))
+  state,saved_draft=case_records.view(DB,p['id'],session.get('username'),session.get('staff_version'))
   managers=case_records.assignment_options(DB,p['id'],session.get('username'),session.get('staff_version')) if session.get('role')=='admin' else None
  except PermissionError: abort(403)
- return render_template_string(STYLE+PROFILE+PROFILE_LABEL+PROFILE_ASSIGNMENTS,p=p,req=req,hist=hist,state=state,error=error,draft=draft,managers=managers)
+ return render_template_string(STYLE+PROFILE+PROFILE_LABEL+PROFILE_ASSIGNMENTS,p=p,req=req,hist=hist,state=state,error=error,draft=draft,saved_draft=saved_draft,managers=managers)
 
 @app.post('/case/<int:i>/label')
 def profile_label(i):
  raw=request.form.get('version','')
  draft=request.form.get('label','')
+ token=request.form.get('draft_token','')
+ operation=request.form.get('operation','save')
  if not raw.isascii() or not raw.isdecimal() or len(raw)>18: abort(400)
+ if token and (len(token)!=32 or any(ch not in '0123456789abcdef' for ch in token)): abort(400)
+ if operation not in ('save','draft','discard'): abort(400)
  try:
-  case_records.save(DB,i,session.get('username'),session.get('staff_version'),int(raw),draft)
+  args=(DB,i,session.get('username'),session.get('staff_version'),int(raw),draft,token)
+  if operation=='save': case_records.save(*args)
+  else: case_records.update_draft(*args,discard=operation=='discard')
  except PermissionError: abort(403)
  except LookupError: abort(404)
- except (case_records.Conflict,ValueError) as exc:
+ except (case_records.Conflict,case_records.DraftConflict,ValueError) as exc:
   with ledger.transaction(DB) as c:
    p=c.execute('SELECT * FROM cases WHERE id=?',(i,)).fetchone()
    if not p: abort(404)
    req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
    hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
-  conflict=isinstance(exc,case_records.Conflict)
-  message='Someone saved another version. Review the current label before trying again.' if conflict else str(exc)
+  conflict=isinstance(exc,(case_records.Conflict,case_records.DraftConflict))
+  if isinstance(exc,case_records.DraftConflict):
+   message='Your saved draft changed or expired. Nothing was replaced. Review it before trying again.'
+  elif conflict:
+   message='Someone saved another version. Review the current label before trying again.'
+  else: message=str(exc)
   return profile_page(p,req,hist,error=message,draft=draft[:60]),409 if conflict else 400
  return redirect(f'/case/{i}#case-display-label')
 PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Program status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><label for="profile-case-status" class="guardian-field-label">Case status</label><select id="profile-case-status" name=status>{% for status in ("Pending","Active","Completed") %}<option{% if p.status==status %} selected{% endif %}>{{status}}</option>{% endfor %}</select><button>Update</button></form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
 PROFILE_LABEL="""<section id="case-display-label" aria-labelledby="display-label-heading"><h2 id="display-label-heading">Fictional display label</h2>
 <p id="saved-case-label">Current label: {{state.label or 'None set'}}</p>
 {% if state.editable %}
-<form method=post action="/case/{{p.id}}/label">
+{% set stale=(saved_draft and saved_draft.base_version!=state.version) %}
+<form method=post action="/case/{{p.id}}/label" autocomplete="off">
 <input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=version value="{{state.version}}">
-{% if error %}<p id="display-label-error" role="alert" class="guardian-form-error">{{error}}</p>{% endif %}
+<input type=hidden name=draft_token value="{{saved_draft.token if saved_draft else ''}}">
+{% if error or stale %}<p id="display-label-error" role="alert" class="guardian-form-error">{{error or 'This draft predates the current label. Compare both before saving.'}}</p>{% endif %}
+{% if saved_draft %}<p id="display-label-draft">Private saved draft: {{saved_draft.label or '(empty label)'}}. It expires 24 hours after saving.</p>{% endif %}
 <label for="case-label-input" class="guardian-field-label">Display label</label>
-<p id="case-label-help" class="guardian-field-help">Optional. Use a fictional label up to 60 characters. This does not change the case name or reference.</p>
-<input id="case-label-input" name=label maxlength=60 value="{{state.label if draft is none else draft}}" aria-describedby="case-label-help{% if error %} display-label-error{% endif %}"{% if error %} autofocus{% endif %}>
-<button>{{'Save reviewed label' if error else 'Save display label'}}</button>
-{% if error %}<a href="/case/{{p.id}}#case-display-label">Discard draft</a>{% endif %}
+<p id="case-label-help" class="guardian-field-help">Use up to 60 characters of fictional text. A draft does not change the saved case label or reference.</p>
+<input id="case-label-input" name=label maxlength=60 value="{{draft if draft is not none else (saved_draft.label if saved_draft else state.label)}}" aria-describedby="case-label-help{% if error or stale %} display-label-error{% endif %}{% if saved_draft %} display-label-draft{% endif %}"{% if error %} autofocus{% endif %}>
+<button name=operation value=save>{{'Save reviewed label' if error or stale else 'Save display label'}}</button>
+<button name=operation value=draft>Save private draft</button>
+{% if saved_draft %}<button name=operation value=discard>Discard saved draft</button>{% endif %}
+{% if error %}<a href="/case/{{p.id}}#case-display-label">Reload saved version</a>{% endif %}
 </form>
 {% else %}<p>Only administrators and assigned case managers can change this label.</p>{% endif %}</section>"""
+
 
 @app.post('/case/<int:i>/assignment')
 def profile_assignment(i):

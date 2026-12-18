@@ -1,5 +1,7 @@
 """Additive, fictional case profile storage. Existing cases remain authoritative."""
 from hmac import compare_digest
+from secrets import token_hex
+from time import time
 from unicodedata import category
 
 import ledger
@@ -9,6 +11,12 @@ class Conflict(Exception):
     def __init__(self, current):
         self.current = current
 
+
+class DraftConflict(Exception):
+    """The displayed draft token is not the current generation."""
+
+
+DRAFT_TTL = 24 * 60 * 60
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS case_profiles(
@@ -21,6 +29,15 @@ SCHEMA = (
         case_id INTEGER NOT NULL REFERENCES cases(id),
         username TEXT NOT NULL REFERENCES staff_accounts(username),
         PRIMARY KEY(case_id,username))""",
+    """CREATE TABLE IF NOT EXISTS case_label_drafts(
+        case_id INTEGER NOT NULL REFERENCES cases(id),
+        username TEXT NOT NULL REFERENCES staff_accounts(username),
+        label TEXT NOT NULL CHECK(length(label)<=60),
+        base_version INTEGER NOT NULL CHECK(base_version>=0),
+        token TEXT NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY(case_id,username))""",
+    "CREATE INDEX IF NOT EXISTS case_label_drafts_expiry ON case_label_drafts(expires_at)",
 )
 
 
@@ -55,18 +72,68 @@ def read(path, case_id, username, session_version):
         return _state(c, case_id, username, _staff(c, username, session_version))
 
 
-def save(path, case_id, username, session_version, expected, label):
-    if type(expected) is not int or expected < 0 or not isinstance(label, str):
-        raise ValueError("Invalid revision")
+def _draft(c, case_id, username, now):
+    return c.execute("""SELECT label,base_version,token,expires_at FROM case_label_drafts
+                        WHERE case_id=? AND username=? AND expires_at>?""",(case_id,username,now)).fetchone()
+
+
+def _check_draft(row, expected_token):
+    if (row["token"] if row else "") != expected_token:
+        raise DraftConflict
+
+
+def _clean_label(label):
+    if not isinstance(label, str):
+        raise ValueError("Invalid label")
     label = label.strip()
     if len(label) > 60 or any(category(ch).startswith("C") for ch in label):
         raise ValueError("Use up to 60 characters without line breaks or control characters.")
+    return label
+
+
+def view(path, case_id, username, session_version, *, now=None):
+    now = int(time()) if now is None else now
+    with ledger.transaction(path) as c:
+        current = _state(c,case_id,username,_staff(c,username,session_version))
+        row = _draft(c,case_id,username,now) if current["editable"] else None
+        return current, dict(row) if row else None
+
+
+def update_draft(path, case_id, username, session_version, expected, label, token,
+                 *, discard=False, now=None):
+    now = int(time()) if now is None else now
+    with ledger.transaction(path) as c:
+        current = _state(c,case_id,username,_staff(c,username,session_version))
+        if not current["editable"]:
+            raise PermissionError
+        _check_draft(_draft(c,case_id,username,now),token)
+        c.execute("DELETE FROM case_label_drafts WHERE expires_at<=?",(now,))
+        if discard:
+            c.execute("DELETE FROM case_label_drafts WHERE case_id=? AND username=?",(case_id,username))
+            return
+        if current["version"] != expected:
+            raise Conflict(current)
+        label = _clean_label(label)
+        c.execute("""INSERT INTO case_label_drafts(case_id,username,label,base_version,token,expires_at)
+                     VALUES(?,?,?,?,?,?) ON CONFLICT(case_id,username) DO UPDATE SET
+                     label=excluded.label,base_version=excluded.base_version,token=excluded.token,
+                     expires_at=excluded.expires_at""",(case_id,username,label,expected,token_hex(16),now+DRAFT_TTL))
+
+
+def save(path, case_id, username, session_version, expected, label, token="", *, now=None):
+    if type(expected) is not int or expected < 0:
+        raise ValueError("Invalid revision")
+    label = _clean_label(label)
+    now = int(time()) if now is None else now
     with ledger.transaction(path) as c:
         current = _state(c, case_id, username, _staff(c, username, session_version))
         if not current["editable"]:
             raise PermissionError
         if current["version"] != expected:
             raise Conflict(current)
+        _check_draft(_draft(c,case_id,username,now),token)
+        c.execute("DELETE FROM case_label_drafts WHERE (case_id=? AND username=?) OR expires_at<=?",
+                  (case_id,username,now))
         if current["label"] == label:
             return
         if expected == 0:
@@ -101,6 +168,7 @@ def assign(path,case_id,username,version,worker,grant):
             changed=c.execute("INSERT OR IGNORE INTO case_assignments VALUES(?,?)",(case_id,worker)).rowcount
         else:
             changed=c.execute("DELETE FROM case_assignments WHERE case_id=? AND username=?",(case_id,worker)).rowcount
+            c.execute("DELETE FROM case_label_drafts WHERE case_id=? AND username=?",(case_id,worker))
         if changed:
             c.execute("INSERT INTO audit(action,target) VALUES(?,?)",
                       (f"fictional case assignment {'granted' if grant else 'removed'}: {worker}",case_id))

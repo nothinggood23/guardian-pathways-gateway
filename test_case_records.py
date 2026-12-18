@@ -85,3 +85,47 @@ class CaseRecordsTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE action='fictional case label updated'").fetchone()[0],2)
         with self.assertRaises(PermissionError):
             case_records.save(self.db,self.case,*worker,2,"Revoked")
+
+
+    def test_private_drafts_expire_and_use_unique_generations(self):
+        case_records.initialize(self.db)
+        t=150000
+        admin=self.actor("admin")
+        worker=self.actor("worker")
+        case_records.assign(self.db,self.case,*admin,"worker",True)
+        case_records.update_draft(self.db,self.case,*admin,0,"Admin fictional draft","",now=t)
+        initial=case_records.view(self.db,self.case,*admin,now=t)[1]
+        self.assertEqual(initial["label"],"Admin fictional draft")
+        self.assertIsNone(case_records.view(self.db,self.case,*worker,now=t)[1])
+        self.assertIsNone(case_records.view(self.db,1,*admin,now=t)[1])
+        case_records.update_draft(self.db,self.case,*worker,0,"Worker fictional draft","",now=t)
+        worker_draft=case_records.view(self.db,self.case,*worker,now=t)[1]
+        case_records.update_draft(self.db,self.case,*admin,0,"Updated draft",initial["token"],now=t+1)
+        next_draft=case_records.view(self.db,self.case,*admin,now=t+1)[1]
+        self.assertNotEqual(initial["token"],next_draft["token"])
+        for op in (
+            lambda: case_records.update_draft(self.db,self.case,*admin,0,"Stale",initial["token"],now=t+1),
+            lambda: case_records.update_draft(self.db,self.case,*admin,0,"",initial["token"],discard=True,now=t+1),
+            lambda: case_records.save(self.db,self.case,*admin,0,"Stale",initial["token"],now=t+1),
+        ):
+            with self.assertRaises(case_records.DraftConflict): op()
+        self.assertEqual(case_records.view(self.db,self.case,*admin,now=t+1)[1],next_draft)
+        case_records.save(self.db,self.case,*worker,0,"Worker reviewed",worker_draft["token"],now=t+2)
+        self.assertIsNone(case_records.view(self.db,self.case,*worker,now=t+2)[1])
+        with self.assertRaises(case_records.Conflict):
+            case_records.save(self.db,self.case,*admin,0,"Old base",next_draft["token"],now=t+2)
+        self.assertEqual(case_records.view(self.db,self.case,*admin,now=t+2)[1],next_draft)
+        expiry=t+1+case_records.DRAFT_TTL
+        self.assertIsNone(case_records.view(self.db,self.case,*admin,now=expiry)[1])
+        with self.assertRaises(case_records.DraftConflict):
+            case_records.save(self.db,self.case,*admin,1,"Expired",next_draft["token"],now=expiry)
+        case_records.update_draft(self.db,self.case,*admin,1,"New after expiry","",now=expiry)
+        new=case_records.view(self.db,self.case,*admin,now=expiry)[1]
+        self.assertNotEqual(new["token"],next_draft["token"])
+        case_records.update_draft(self.db,self.case,*admin,1,"",new["token"],discard=True,now=expiry)
+        self.assertIsNone(case_records.view(self.db,self.case,*admin,now=expiry)[1])
+        case_records.update_draft(self.db,self.case,*worker,1,"Removed assignment","",now=expiry)
+        case_records.assign(self.db,self.case,*admin,"worker",False)
+        case_records.assign(self.db,self.case,*admin,"worker",True)
+        self.assertIsNone(case_records.view(self.db,self.case,*worker,now=expiry)[1])
+        self.assertEqual(case_records.view(self.db,self.case,*admin,now=expiry)[0]["label"],"Worker reviewed")

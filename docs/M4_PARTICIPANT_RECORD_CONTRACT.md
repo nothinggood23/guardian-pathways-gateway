@@ -1,6 +1,6 @@
 # M4 participant records: implementation contract (fictional demo)
 
-A first slice implements an optional fictional display label, version-checked writes, and an explicit conflict form. Administrators can assign or remove fictional case managers from the profile. No persisted drafts have shipped. The migration only adds two tables, with no inferred assignments or changed legacy case rows. Real participants, government affiliations, phone contacts, documents, and payment information are out of scope.
+A first slice implements an optional fictional display label, version-checked writes, and an explicit conflict form. Administrators can assign or remove fictional case managers from the profile. Staff can explicitly save and discard private 24-hour display-label drafts; newer drafts cannot be overwritten by older tabs. Drafts are keyed by case and staff account, assignment removal clears that manager’s draft, and older case versions require explicit review. Background autosave has not shipped. The migration only adds three tables, with no inferred assignments or changed legacy case rows. Real participants, government affiliations, phone contacts, documents, and payment information are out of scope.
 
 ## Preserve current records and links
 
