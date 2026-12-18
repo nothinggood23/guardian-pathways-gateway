@@ -99,6 +99,9 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Add test participant").click()
         assert page.get_by_role("heading",name="Participants").is_visible()
         # Server-side search works without JavaScript and can be cleared.
+        clear=page.get_by_role("link",name="Clear")
+        clear_box=clear.bounding_box()
+        assert clear_box and clear_box["height"]>=44, f"Search Clear touch target too small: {clear_box}"
         page.get_by_role("searchbox",name="Search participants").fill("DEMO-000071" if label=="desktop" else "DEMO-000072")
         page.get_by_role("button",name="Search",exact=True).click()
         assert page.locator("section a[href^='/case/']").count()==1
