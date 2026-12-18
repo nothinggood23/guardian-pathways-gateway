@@ -52,6 +52,9 @@ with sync_playwright() as p:
         shell=page.locator(".guardian-shell")
         expected_position="sticky" if label=="desktop" else "static"
         assert shell.evaluate("(el) => getComputedStyle(el).position")==expected_position
+        assert page.get_by_role("navigation",name="Dashboard sections").is_visible()
+        assert page.locator("section#participants-panel").count()==1
+        assert page.locator("section#plans-panel").count()==1
         page.screenshot(path=str(OUT/f"{label}-dashboard.png"),full_page=True)
         page.get_by_role("link",name="Financial overview").click()
         assert page.get_by_role("heading",name="Financial overview").is_visible()
