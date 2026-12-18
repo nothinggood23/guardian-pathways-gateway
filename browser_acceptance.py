@@ -25,12 +25,12 @@ with sync_playwright() as p:
         page.wait_for_url(BASE+"/")
         assert page.get_by_role("heading",name="Guardian Pathways",exact=True).is_visible()
         assert "FICTIONAL SIMULATION ONLY" in page.locator("body").inner_text()
-        assert page.get_by_role("link",name="Staff administration").is_visible()
+        assert page.get_by_role("link",name="Team management").is_visible()
         page.screenshot(path=str(OUT/f"{label}-dashboard.png"),full_page=True)
-        page.get_by_role("link",name="Financial operations").click()
-        assert page.get_by_role("heading",name="Financial operations").is_visible()
+        page.get_by_role("link",name="Financial overview").click()
+        assert page.get_by_role("heading",name="Financial overview").is_visible()
         page.screenshot(path=str(OUT/f"{label}-finance.png"),full_page=True)
-        for route,heading,slug in [("/staff","Staff administration","staff"),("/staff/mfa","Set up authenticator","mfa-setup"),("/staff/password","Change staff password","password")]:
+        for route,heading,slug in [("/staff","Team management","staff"),("/staff/mfa","Set up authenticator","mfa-setup"),("/staff/password","Change staff password","password")]:
             page.goto(BASE+route)
             assert page.get_by_role("heading",name=heading).is_visible()
             if slug=="mfa-setup":
@@ -51,7 +51,7 @@ with sync_playwright() as p:
         page.locator("input[name=password]").fill("case-manager-test-password")
         page.get_by_role("button",name="Sign in").click()
         page.wait_for_url(BASE+"/")
-        assert page.get_by_role("heading",name="Case management").is_visible()
+        assert page.get_by_role("heading",name="Participants").is_visible()
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
         page.goto(BASE+"/")
@@ -60,8 +60,8 @@ with sync_playwright() as p:
         page.goto(BASE+"/")
         page.locator("form[action='/enroll'] input[name=number]").fill("71" if label=="desktop" else "72")
         page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
-        page.get_by_role("button",name="Add fictional case").click()
-        assert page.get_by_role("heading",name="Case management").is_visible()
+        page.get_by_role("button",name="Add test participant").click()
+        assert page.get_by_role("heading",name="Participants").is_visible()
         case_link=page.locator("section a[href^='/case/']").last
         case_link.click()
         assert page.get_by_role("heading").count()>=1
@@ -109,7 +109,8 @@ with sync_playwright() as p:
         assert focused["tag"] in ("INPUT","BUTTON","A"), focused
         assert focused["outlineStyle"] != "none" and focused["outlineWidth"] != "0px", (
             f"Keyboard focus indicator missing: {focused}")
-        # Fail on all automated WCAG 2.1 A/AA violations, including moderate/minor.\n        # Manual screen-reader review remains required.
+        # Fail on all automated WCAG 2.1 A/AA violations, including moderate/minor.
+        # Manual screen-reader review remains required.
         axe_script=os.environ.get("AXE_SCRIPT")
         if axe_script:
             for route in ["/login", "/", "/staff", "/staff/password", "/finance", "/case/1"]:
