@@ -188,3 +188,28 @@ jobs:
           start guardian-host-current
           verify
           echo "PASS: clean VM current -> previous -> current; fictional data intact"
+          # Capture the exact logical baseline, then introduce a disposable write.
+          snapshot_hash() {
+            docker exec guardian-host-app python -c "import hashlib, sqlite3; c=sqlite3.connect('/data/integrated-demo.db'); print(hashlib.sha256('\\n'.join(c.iterdump()).encode()).hexdigest())"
+          }
+          baseline="$(snapshot_hash)"
+          docker exec guardian-host-app python -c "import sqlite3; from pathlib import Path; p=Path('/data/rollback-fixture.sqlite'); assert not p.exists(); src=sqlite3.connect('/data/integrated-demo.db'); dst=sqlite3.connect(p); src.backup(dst); assert dst.execute('PRAGMA integrity_check').fetchone()==('ok',); dst.close(); src.close()"
+          docker exec guardian-host-app python -c "import enrollment, sqlite3; p='/data/integrated-demo.db'; enrollment.create(p, 654322, 'Active'); assert sqlite3.connect(p).execute('SELECT count(*) FROM cases WHERE agreement=?', ('DEMO-654322',)).fetchone()==(1,)"
+          changed="$(snapshot_hash)"
+          test "$baseline" != "$changed"
+
+          # Stop both versions before touching the volume; CI owns all paths here.
+          docker rm -f guardian-host-app
+          restored="$(docker run --rm --network none -v guardian-host-data:/data guardian-host-current python -c "import hashlib, sqlite3; src=sqlite3.connect('file:/data/rollback-fixture.sqlite?mode=ro',uri=True); dst=sqlite3.connect('/data/integrated-demo.db'); assert src.execute('PRAGMA integrity_check').fetchone()==('ok',); src.backup(dst); assert dst.execute('PRAGMA integrity_check').fetchone()==('ok',); assert not dst.execute('PRAGMA foreign_key_check').fetchall(); print(hashlib.sha256('\\n'.join(dst.iterdump()).encode()).hexdigest()); dst.close(); src.close()")"
+          test "$baseline" = "$restored"
+
+          verify_rollback_boundary() {
+            verify
+            docker exec guardian-host-app python -c "import sqlite3; c=sqlite3.connect('/data/integrated-demo.db'); assert c.execute('SELECT count(*) FROM cases WHERE agreement=?', ('DEMO-654322',)).fetchone()==(0,)"
+          }
+          start guardian-host-previous
+          verify_rollback_boundary
+          docker rm -f guardian-host-app
+          start guardian-host-current
+          verify_rollback_boundary
+          echo "PASS: isolated snapshot restored the exact logical baseline; later fixture absent in both versions"
