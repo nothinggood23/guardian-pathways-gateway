@@ -20,6 +20,8 @@ button{background:var(--gold);color:#192235;border:0;font-weight:700;min-height:
 form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{background:#b78b46;color:#08101c}
 @media(max-width:600px){body{padding:16px}section{padding:17px;border-radius:13px}form input,form select{width:100%;margin:5px 0}form button{width:100%;margin:7px 0}article form{margin-top:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+.guardian-shell{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 18px;background:#101d31;border:1px solid var(--line);border-radius:14px;margin-bottom:22px}.guardian-brand{font-size:.95rem;letter-spacing:.1em;font-weight:800;text-decoration:none;color:var(--ink)}.guardian-brand span{color:var(--gold)}.guardian-nav{position:relative}.guardian-nav summary{cursor:pointer;min-height:44px;display:flex;align-items:center;padding:9px 15px;border:1px solid #62748c;border-radius:9px;color:var(--gold);font-weight:700}.guardian-nav nav{position:absolute;right:0;top:calc(100% + 8px);z-index:10;min-width:220px;background:#17243a;border:1px solid #62748c;border-radius:12px;padding:8px;box-shadow:0 18px 40px #0008}.guardian-nav nav a{display:block;padding:11px 12px;border-radius:7px;text-decoration:none;color:var(--ink)}.guardian-nav nav a:hover,.guardian-nav nav a:focus-visible{background:#293b55;color:var(--gold)}
+@media(max-width:600px){.guardian-shell{padding:10px 12px;margin-bottom:14px}.guardian-brand{font-size:.78rem;letter-spacing:.06em}.guardian-nav nav{max-width:calc(100vw - 32px)}}
 </style>"""
 @app.before_request
 def guard():
@@ -41,7 +43,18 @@ def headers(r):
  if r.mimetype=='text/html' and not r.is_streamed:
   fragment=r.get_data(as_text=True)
   title='Guardian Pathways Demo'
-  r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+fragment+"</body></html>")
+  # Progressive enhancement: native details navigation needs no JavaScript or CSP change.
+  # Keep links aligned with server-side role checks; never expose admin-only routes.
+  navigation=''
+  if session.get('staff') and request.endpoint not in ('login','mfa_challenge'):
+   role=session.get('role')
+   links=[('/', 'Dashboard'),('/staff/password','Password'),('/staff/mfa','Authenticator')]
+   if role in ('admin','case_manager'): links.append(('/','Participants'))
+   if role in ('admin','finance_officer'): links.append(('/finance','Financial overview'))
+   if role=='admin': links.append(('/staff','Team management'))
+   items=''.join('<a href="'+url+'">'+label+'</a>' for url,label in links)
+   navigation='<header class="guardian-shell"><a class="guardian-brand" href="/">GUARDIAN <span>PATHWAYS</span></a><details class="guardian-nav"><summary aria-label="Toggle navigation">Menu</summary><nav aria-label="Primary navigation">'+items+'</nav></details></header>'
+  r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+navigation+fragment+"</body></html>")
  r.headers.update({'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
 def login():
