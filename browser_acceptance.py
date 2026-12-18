@@ -196,22 +196,41 @@ with sync_playwright() as p:
         page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
         # Case manager can create a fictional enrollment and inspect its profile.
         page.goto(BASE+"/")
-        enrollment_form=page.locator("form[action='/enroll']")
+        enrollment_form=page.locator("form[action='/enroll/review']")
         case_number=enrollment_form.get_by_role("spinbutton",name="Fictional case number")
         assert case_number.get_attribute("aria-describedby")=="case-number-help"
         assert enrollment_form.get_by_text("No real participant details.",exact=False).is_visible()
         assert enrollment_form.get_by_role("combobox",name="Initial case status").is_visible()
         assert case_number.get_attribute("min")=="1" and case_number.get_attribute("max")=="999999"
-        page.locator("form[action='/enroll'] input[name=number]").fill("71" if label=="desktop" else "72")
-        page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
-        page.get_by_role("button",name="Add test participant").click()
+        page.locator("form[action='/enroll/review'] input[name=number]").fill("71" if label=="desktop" else "72")
+        page.locator("form[action='/enroll/review'] select[name=status]").select_option("Active")
+        page.get_by_role("button",name="Review fictional enrollment").click()
+        assert page.get_by_role("heading",name="Review fictional enrollment").is_visible()
+        assert page.get_by_text("No record has been created yet.",exact=False).is_visible()
+        if os.environ.get("AXE_SCRIPT"):
+            page.add_script_tag(path=os.environ["AXE_SCRIPT"])
+            review_errors=page.evaluate("""async () => (await axe.run(document,{
+                runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v=>v.id)""")
+            assert not review_errors, review_errors
+        if label=="mobile":
+            page.set_viewport_size({"width":320,"height":640})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+            edit_bounds=page.get_by_role("button",name="Edit case details").bounding_box()
+            assert edit_bounds and edit_bounds["height"]>=44
+            page.set_viewport_size(viewport)
+        page.get_by_role("button",name="Edit case details").click()
+        assert case_number.input_value()==("71" if label=="desktop" else "72")
+        assert page.evaluate("document.activeElement.id")=="case-number"
+        enrollment_form.get_by_role("button",name="Review fictional enrollment").click()
+        page.screenshot(path=str(OUT/f"{label}-enrollment-review.png"),full_page=True)
+        page.get_by_role("button",name="Confirm fictional enrollment").click()
         assert page.get_by_role("heading",name="Participants").is_visible()
         # Keep the original fictional enrollment intact and offer an accessible correction.
         assert page.evaluate("location.hash")=="#participants-panel"
         case_number.fill("71" if label=="desktop" else "72")
         enrollment_form.get_by_role("combobox",name="Initial case status").select_option("Active")
-        with page.expect_response(lambda r: r.url==BASE+"/enroll" and r.request.method=="POST") as result:
-            enrollment_form.get_by_role("button",name="Add test participant").click()
+        with page.expect_response(lambda r: r.url==BASE+"/enroll/review" and r.request.method=="POST") as result:
+            enrollment_form.get_by_role("button",name="Review fictional enrollment").click()
         assert result.value.status==409
         assert enrollment_form.get_by_role("alert").get_by_text("already exists",exact=False).is_visible()
         assert case_number.get_attribute("aria-invalid")=="true"
@@ -221,7 +240,12 @@ with sync_playwright() as p:
         assert page.evaluate("document.activeElement.id")=="case-number"
         page.screenshot(path=str(OUT/f"{label}-enrollment-recovery.png"))
         case_number.fill("81" if label=="desktop" else "82")
-        enrollment_form.get_by_role("button",name="Add test participant").click()
+        enrollment_form.get_by_role("button",name="Review fictional enrollment").click()
+        page.get_by_role("link",name="Cancel enrollment").click()
+        assert not page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True).count()
+        case_number.fill("81" if label=="desktop" else "82")
+        enrollment_form.get_by_role("button",name="Review fictional enrollment").click()
+        page.get_by_role("button",name="Confirm fictional enrollment").click()
         assert not enrollment_form.get_by_role("alert").count()
         assert page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True).is_visible()
         # Server-side search works without JavaScript and can be cleared.

@@ -1,4 +1,6 @@
 """Fictional enrollment records only; no external integrations."""
+from hmac import compare_digest
+
 import ledger
 STATUSES=('Pending','Active','Completed')
 REQUIREMENTS=('Orientation','Education','Completion review')
@@ -12,9 +14,14 @@ def initialize(path):
         c.execute('CREATE TABLE IF NOT EXISTS requirements(case_id INTEGER REFERENCES cases(id), kind TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)), PRIMARY KEY(case_id,kind))')
         for r in c.execute('SELECT id FROM cases').fetchall():
             c.executemany('INSERT OR IGNORE INTO requirements(case_id,kind) VALUES(?,?)',[(r[0],k) for k in REQUIREMENTS])
-def create(path,number,status):
+def create(path,number,status,*,actor=None):
     if type(number) is not int or not 1<=number<=999999 or status not in STATUSES[:2]: raise ValueError('Invalid enrollment')
     with ledger.transaction(path) as c:
+        if actor is not None:
+            username,version=actor
+            row=c.execute('SELECT role,version,disabled FROM staff_accounts WHERE username=?',(username,)).fetchone()
+            if not row or row['disabled'] or row['role'] not in ('admin','case_manager') or not isinstance(version,str) or not compare_digest(row['version'].encode(),version.encode()):
+                raise PermissionError('Staff session no longer permits enrollment')
         ref=f'DEMO-{number:06d}'
         if c.execute('SELECT 1 FROM cases WHERE agreement=?',(ref,)).fetchone(): raise DuplicateEnrollment('Duplicate enrollment')
         i=c.execute('INSERT INTO cases(name,status,agreement) VALUES(?,?,?)',(f'Fictional Participant {number}',status,ref)).lastrowid

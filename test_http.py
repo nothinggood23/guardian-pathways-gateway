@@ -1,4 +1,5 @@
-import os,tempfile,unittest
+import os,re,tempfile,unittest
+from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 class HTTPTests(unittest.TestCase):
@@ -30,6 +31,9 @@ class HTTPTests(unittest.TestCase):
                 self.assertEqual(c.get('/').status_code,302)
                 self.assertIn(b'action=/simulate',c.get('/finance').data)
                 self.assertIn(b'Add a test payment',c.get('/finance').data)
+                with c.session_transaction() as sess: finance_csrf=sess['csrf']
+                for route in ('/enroll/review','/enroll'):
+                    self.assertEqual(c.post(route,data={'csrf':finance_csrf,'number':'700123','status':'Active'}).status_code,403)
             self.assertEqual(c.get(denied).status_code,403)
             self.assertEqual(c.get('/staff').status_code,403)
         admin=self.app.test_client(); csrf=self.csrf(admin,'/login')
@@ -115,6 +119,7 @@ class HTTPTests(unittest.TestCase):
             ('/simulate',{'obligation':'1','cents':'100','token':'unauthorized'}),
             ('/reverse',{'entry':'1','token':'unauthorized'}),
             ('/enroll',{'number':'999','status':'Pending'}),
+            ('/enroll/review',{'number':'999','status':'Pending'}),
             ('/staff/disable',{'username':'admin'}),
         ]:
             self.assertEqual(c.post(path,data=data).status_code,403)
@@ -123,7 +128,11 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(c.post('/enroll',data={'number':'999','status':'Pending'}).status_code,403)
         self.assertEqual(c.post('/staff/disable',data={'username':'admin'}).status_code,403)
         with c.session_transaction() as sess: token=sess['csrf']
-        self.assertEqual(c.post('/enroll',data={'csrf':token,'number':'998','status':'Pending'}).status_code,302)
+        self.assertEqual(c.post('/enroll',data={'csrf':token,'number':'998','status':'Pending'}).status_code,400)
+        review=c.post('/enroll/review',data={'csrf':token,'number':'998','status':'Pending'})
+        self.assertEqual(review.status_code,200)
+        ticket=re.search(rb'name=review value="([^"]+)"',review.data)[1].decode()
+        self.assertEqual(c.post('/enroll',data={'csrf':token,'operation':'confirm','review':ticket}).status_code,302)
     def test_enrollment_errors_are_recoverable_and_safe(self):
         import ledger,staff
         staff.create(os.environ['DATABASE'],'enrollmentworker','enrollment-worker-password','case_manager')
@@ -133,7 +142,9 @@ class HTTPTests(unittest.TestCase):
         with c.session_transaction() as sess: csrf=sess['csrf']
         path=os.environ['DATABASE']
         def post(number,status):
-            return c.post('/enroll',data={'csrf':csrf,'number':number,'status':status})
+            return c.post('/enroll/review',data={'csrf':csrf,'number':number,'status':status})
+        def commit(review,operation='confirm',client=c,token=csrf):
+            return client.post('/enroll',data={'csrf':token,'operation':operation,'review':review})
         def counts():
             with ledger.transaction(path) as db:
                 return [db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
@@ -148,11 +159,36 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(bad_status.status_code,400)
         self.assertIn(b'Choose Pending or Active',bad_status.data)
         self.assertEqual(counts(),before)
-        saved=post('773313','Active')
+        preview=post('773313','Active')
+        self.assertEqual(preview.status_code,200)
+        self.assertIn(b'No record has been created yet.',preview.data)
+        self.assertIn(b'DEMO-773313',preview.data)
+        ticket=re.search(rb'name=review value="([^"]+)"',preview.data)[1].decode()
+        changed=commit(ticket[:-1]+('.' if ticket[-1]!='.' else '!'))
+        self.assertEqual(changed.status_code,400)
+        edit=commit(ticket,'edit')
+        self.assertEqual(edit.status_code,200)
+        self.assertIn(b'value="773313"',edit.data)
+        self.assertIn(b'<option selected>Active</option>',edit.data)
+        second=self.app.test_client()
+        csrf2=self.csrf(second,'/login')
+        self.assertEqual(second.post('/login',data={'csrf':csrf2,'username':'enrollmentworker','password':'enrollment-worker-password'}).status_code,302)
+        with second.session_transaction() as sess: csrf2=sess['csrf']
+        other=commit(ticket,client=second,token=csrf2)
+        self.assertEqual(other.status_code,400)
+        self.assertNotIn(b'773313',other.data)
+        with patch('app.ENROLL_REVIEW_TTL',-1):
+            expired=commit(ticket)
+            self.assertEqual(expired.status_code,409)
+            self.assertIn(b'The review expired',expired.data)
+            self.assertIn(b'value="773313"',expired.data)
+        self.assertEqual(counts(),before)
+        saved=commit(ticket)
         self.assertEqual(saved.status_code,302)
         self.assertEqual(saved.headers['Location'],'/#participants-panel')
         after=counts()
         self.assertEqual(after,[before[0]+1,before[1]+3,before[2]+1,before[3]+1])
+        self.assertEqual(commit(ticket).status_code,409)
         duplicate=post('773313','Active')
         self.assertEqual(duplicate.status_code,409)
         self.assertIn(b'That fictional case number already exists',duplicate.data)

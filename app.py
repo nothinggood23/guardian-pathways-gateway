@@ -1,6 +1,7 @@
-import os,secrets,hmac,sqlite3
+import os,secrets,hmac,sqlite3,hashlib
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 import ledger,enrollment,accounts,finance,staff,totp,case_records
 app=Flask(__name__)
 @app.template_filter('money')
@@ -32,6 +33,15 @@ form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{
 @media(max-width:600px){.guardian-shell{padding:10px 12px;margin-bottom:14px}.guardian-brand{font-size:.78rem;letter-spacing:.06em}.guardian-nav nav{width:min(290px,calc(100vw - 32px));max-width:calc(100vw - 32px)}.guardian-nav nav a{min-height:48px;display:flex;align-items:center}.guardian-nav summary{min-width:72px;justify-content:center}}
 .guardian-jump{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}.guardian-jump a{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid #62748c;border-radius:999px;text-decoration:none;color:var(--gold)}.guardian-jump a:hover,.guardian-jump a:focus-visible{background:#293b55}.guardian-dashboard>section[id]{scroll-margin-top:100px}@media(max-width:600px){.guardian-jump{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.guardian-jump a{justify-content:center;padding:10px 6px}.guardian-dashboard>section[id]{scroll-margin-top:16px}}@media(min-width:1000px){.guardian-dashboard>.guardian-jump{grid-column:1/-1}}
 .guardian-enroll{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}.guardian-enroll h3{font-size:1rem;margin:0 0 6px}.guardian-form-error{color:#ffd0ca;background:#34202d;border-left:4px solid #ffab9f;padding:10px 12px;margin:10px 0}.guardian-enroll [aria-invalid="true"]{border-color:#ffab9f}
+ .guardian-review{width:100%;max-width:760px}
+.guardian-review dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 20px}
+.guardian-review dl div{min-width:0;padding:12px;border:1px solid #536681;border-radius:10px;background:#112239}
+.guardian-review dt{color:var(--muted);font-size:.9rem}
+.guardian-review dd{margin:3px 0 0;font-weight:700;overflow-wrap:anywhere}
+.guardian-review button[value=edit]{border:1px solid #62748c;background:#213750;color:var(--ink)}
+.guardian-review button[value=edit]:hover{background:#304967}
+.guardian-review>a{display:inline-flex;align-items:center;min-height:44px}
+@media(max-width:600px){.guardian-review dl{grid-template-columns:1fr}}
 </style>"""
 @app.before_request
 def guard():
@@ -42,7 +52,7 @@ def guard():
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
   if not role: session.clear(); abort(401)
   if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
-  if request.endpoint in ('enroll','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
+  if request.endpoint in ('enroll','enroll_review','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
   if request.endpoint in ('staff_admin','staff_disable','staff_reset','profile_assignment') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
 @app.get('/health')
@@ -64,7 +74,7 @@ def headers(r):
    if role=='admin': links.append(('/staff','Team management'))
    items=''.join('<a href="'+url+'">'+label+'</a>' for url,label in links)
    navigation='<header class="guardian-shell"><a class="guardian-brand" href="/">GUARDIAN <span>PATHWAYS</span></a><details class="guardian-nav"><summary>Menu</summary><nav aria-label="Primary navigation">'+items+'</nav></details></header>'
-  r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+('<a class="guardian-skip" href="#main-content">Skip to main content</a>' if navigation else '')+navigation+'<main id="main-content" tabindex="-1" class="guardian-main'+(' guardian-dashboard' if request.endpoint in ('home','enroll') and session.get('role')=='admin' else '')+'">'+fragment+"</main></body></html>")
+  r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+('<a class="guardian-skip" href="#main-content">Skip to main content</a>' if navigation else '')+navigation+'<main id="main-content" tabindex="-1" class="guardian-main'+(' guardian-dashboard' if request.endpoint in ('home','enroll','enroll_review') and session.get('role')=='admin' else '')+'">'+fragment+"</main></body></html>")
  r.headers.update({'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
 def login():
@@ -110,18 +120,19 @@ def home(enrollment_error=None, enrollment_number="", enrollment_status="Pending
   audit=c.execute('SELECT * FROM audit ORDER BY id DESC').fetchall()
  return render_template_string(STYLE+ENROLL_FORM+HOME,cases=cases,enrollment_error=enrollment_error,enrollment_number=enrollment_number,enrollment_status=enrollment_status,obligations=obligations,entries=entries,audit=audit,token=secrets.token_hex(24),total=sum(r['balance'] for r in obligations),reversed_ids={r['reversal'] for r in entries})
 ENROLL_FORM="""{% macro enroll_form(error, number, status) -%}
-<form method=post action=/enroll class="guardian-enroll" aria-labelledby="enroll-heading">
+<form id="fictional-enrollment" method=post action=/enroll/review class="guardian-enroll" aria-labelledby="enroll-heading">
 <h3 id="enroll-heading">Fictional enrollment</h3>
+<p class="guardian-field-help">Step 1 of 2: Enter fictional case details.</p>
 <input type=hidden name=csrf value="{{session.csrf}}">
 {% if error %}<p id="enrollment-error" class="guardian-form-error" role="alert">{{error.message}}</p>{% endif %}
 <label class="guardian-field-label" for="case-number">Fictional case number</label>
 <p class="guardian-field-help" id="case-number-help">Enter a test case number from 1 to 999999. No real participant details.</p>
-<input id="case-number" type=number name=number min=1 max=999999 required value="{{number}}" aria-describedby="case-number-help{% if error and error.field=='number' %} enrollment-error{% endif %}"{% if error and error.field=='number' %} aria-invalid="true" autofocus{% endif %}>
+<input id="case-number" type=number name=number min=1 max=999999 required value="{{number}}" aria-describedby="case-number-help{% if error and error.field in ('number','review') %} enrollment-error{% endif %}"{% if error and error.field=='number' %} aria-invalid="true"{% endif %}{% if (number and not error) or (error and error.field in ('number','review')) %} autofocus{% endif %}>
 <label class="guardian-field-label" for="case-status">Initial case status</label>
 <select id="case-status" name=status{% if error and error.field=='status' %} aria-invalid="true" aria-describedby="enrollment-error" autofocus{% endif %}>
 {% for option in ("Pending","Active") %}<option{% if option==status %} selected{% endif %}>{{option}}</option>{% endfor %}
 </select>
-<button>Add test participant</button>
+<button>Review fictional enrollment</button>
 </form>
 {%- endmacro %}"""
 
@@ -140,8 +151,32 @@ def reverse():
   ledger.record(DB,r['obligation'],-r['cents'],request.form['token'],eid)
  except (ValueError,KeyError): abort(400)
  return redirect('/finance' if session.get('role')=='finance_officer' else '/')
-@app.post('/enroll')
-def enroll():
+ENROLL_REVIEW="""<h1>Review fictional enrollment</h1>
+<p>Step 2 of 2: Confirm the case details. No record has been created yet.</p>
+<section class="guardian-review" aria-labelledby="review-details"><h2 id="review-details">Case details</h2>
+<dl><div><dt>Fictional case number</dt><dd>{{number}}</dd></div>
+<div><dt>Case reference</dt><dd>DEMO-{{'%06d'|format(number)}}</dd></div>
+<div><dt>Initial case status</dt><dd>{{status}}</dd></div></dl>
+<form method=post action=/enroll>
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=review value="{{ticket}}">
+<button name=operation value=confirm>Confirm fictional enrollment</button>
+<button name=operation value=edit>Edit case details</button>
+</form>
+<a href="/#fictional-enrollment">Cancel enrollment</a>
+</section>"""
+ENROLL_REVIEW_TTL=600
+
+def _enrollment_signer():
+ return URLSafeTimedSerializer(app.secret_key,salt='guardian-fictional-enrollment-review-v1')
+
+def _enrollment_binding():
+ return hashlib.sha256(session['csrf'].encode()).hexdigest()
+
+def _duplicate_enrollment(number,status):
+ return home({'field':'number','message':'That fictional case number already exists. Choose a different number.'},number,status),409
+
+@app.post('/enroll/review')
+def enroll_review():
  raw_number=request.form.get('number','').strip()
  raw_status=request.form.get('status','')
  number=int(raw_number) if raw_number.isascii() and raw_number.isdecimal() and len(raw_number)<=6 else 0
@@ -150,9 +185,38 @@ def enroll():
   return home({'field':'number','message':'Enter a whole test case number from 1 to 999999.'},'',status),400
  if raw_status!=status:
   return home({'field':'status','message':'Choose Pending or Active for the initial status.'},number,status),400
- try: enrollment.create(DB,number,status)
- except enrollment.DuplicateEnrollment:
-  return home({'field':'number','message':'That fictional case number already exists. Choose a different number.'},number,status),409
+ with ledger.transaction(DB) as c:
+  duplicate=c.execute('SELECT 1 FROM cases WHERE agreement=?',(f'DEMO-{number:06d}',)).fetchone()
+ if duplicate: return _duplicate_enrollment(number,status)
+ ticket=_enrollment_signer().dumps([number,status,_enrollment_binding()])
+ return render_template_string(STYLE+ENROLL_REVIEW,number=number,status=status,ticket=ticket)
+
+@app.post('/enroll')
+def enroll():
+ ticket=request.form.get('review','')
+ operation=request.form.get('operation')
+ if not ticket or len(ticket)>512 or operation not in ('edit','confirm'):
+  return home({'field':'review','message':'Review the fictional case details before confirming.'}),400
+ signer=_enrollment_signer()
+ expired=False
+ try:
+  try: payload=signer.loads(ticket,max_age=ENROLL_REVIEW_TTL)
+  except SignatureExpired:
+   payload=signer.loads(ticket)
+   expired=True
+ except BadSignature:
+  return home({'field':'review','message':'That review link could not be verified. Enter the case details again.'}),400
+ if (not isinstance(payload,list) or len(payload)!=3 or type(payload[0]) is not int or not 1<=payload[0]<=999999
+     or payload[1] not in enrollment.STATUSES[:2] or not isinstance(payload[2],str)
+     or not hmac.compare_digest(payload[2].encode(),_enrollment_binding().encode())):
+  return home({'field':'review','message':'That review belongs to another session. Enter the case details again.'}),400
+ number,status,_=payload
+ if expired:
+  return home({'field':'review','message':'The review expired. Check the preserved details and review them again.'},number,status),409
+ if operation=='edit': return home(None,number,status)
+ try: enrollment.create(DB,number,status,actor=(session.get('username'),session.get('staff_version')))
+ except PermissionError: abort(403)
+ except enrollment.DuplicateEnrollment: return _duplicate_enrollment(number,status)
  return redirect('/#participants-panel')
 @app.route('/case/<int:i>',methods=['GET','POST'])
 def profile(i):
