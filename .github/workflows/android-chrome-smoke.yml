@@ -39,7 +39,15 @@ jobs:
           sudo chmod g+rw /dev/kvm
           image='system-images;android-35;google_apis_playstore;x86_64'
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" --install "$image"
+          # A malformed SDK download must fail visibly, not count as Android evidence.
+          installed=0
+          for attempt in 1 2 3; do
+            if "$sdk/sdkmanager" --verbose --install "$image"; then installed=1; break; fi
+            if [[ "$attempt" != 3 ]]; then sleep "$((attempt*10))"; fi
+          done
+          test "$installed" = 1
+          test -x "$ANDROID_HOME/emulator/emulator"
+          "$ANDROID_HOME/emulator/emulator" -version
           echo no | "$sdk/avdmanager" create avd --force --name gateway-android-fixture --package "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd gateway-android-fixture -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/gateway-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/gateway-emulator.pid"
