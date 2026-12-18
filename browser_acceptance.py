@@ -8,7 +8,7 @@ OUT=Path("browser-artifacts")
 OUT.mkdir(exist_ok=True)
 
 with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True)
+    browser=p.chromium.launch(headless=True, executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
     for label,viewport in [("desktop",{"width":1440,"height":900}),("mobile",{"width":390,"height":844})]:
         # Test-only CSP bypass permits axe injection; production CSP stays unchanged.
         context=browser.new_context(viewport=viewport,device_scale_factor=1,bypass_csp=True)
@@ -33,6 +33,8 @@ with sync_playwright() as p:
         skip.focus()
         assert skip.evaluate("(el) => getComputedStyle(el).top") != "-100px"
         assert skip.get_attribute("href")=="#main-content"
+        skip.press("Enter")
+        assert page.evaluate("document.activeElement.id")=="main-content"
         # Verify native navigation by keyboard at both viewport sizes.
         menu=page.locator(".guardian-nav summary")
         assert menu.is_visible()
@@ -65,13 +67,39 @@ with sync_playwright() as p:
         # Search is a named landmark and Clear explains its purpose.
         search_form=page.get_by_role("search")
         assert search_form.count()==1
+        assert page.get_by_role("search",name="Participant directory").count()==1
         assert search_form.get_by_role("link",name="Clear participant search").is_visible()
         # Anchor shortcuts expose their target panel and visually highlight it.
-        page.get_by_role("navigation",name="Dashboard sections").get_by_role("link",name="Participants").click()
+        shortcut=page.get_by_role("navigation",name="Dashboard sections").get_by_role("link",name="Participants")
+        shortcut.focus()
+        shortcut.press("Enter")
         assert page.evaluate("location.hash")=="#participants-panel"
         assert page.locator("#participants-panel:target").count()==1
+        assert page.evaluate("document.activeElement.id")=="participants-panel"
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.activeElement.id")=="participant-search"
+        assert page.locator("#participants-panel").bounding_box()["y"] >= (70 if label=="desktop" else 0)
         assert page.locator("#participants-panel").evaluate("(el) => getComputedStyle(el).borderTopColor")=="rgb(227, 191, 125)"
+        assert skip.evaluate("(el) => getComputedStyle(el).clipPath")=="inset(50%)"
+        page.screenshot(path=str(OUT/f"{label}-keyboard-participants.png"))
+        page.keyboard.press("Escape")
+        page.goto(BASE+"/")
         page.screenshot(path=str(OUT/f"{label}-dashboard.png"),full_page=True)
+        for width in (320,390,720,1440):
+            page.set_viewport_size({"width":width,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
+            menu.click()
+            bounds=nav.bounding_box()
+            assert bounds and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=width, (width,bounds)
+            menu.click()
+        page.set_viewport_size(viewport)
+        search_form.get_by_role("searchbox").fill("DEMO-001")
+        search_form.get_by_role("button",name="Search",exact=True).click()
+        assert page.evaluate("location.hash")=="#participants-panel"
+        assert page.locator(".guardian-search-results").inner_text()=="1 matching fictional participant"
+        search_form.get_by_role("link",name="Clear participant search").click()
+        assert page.evaluate("location.hash")=="#participants-panel"
+        assert search_form.get_by_role("searchbox").input_value()==""
         page.get_by_role("link",name="Financial overview").click()
         assert page.get_by_role("heading",name="Financial overview").is_visible()
         page.screenshot(path=str(OUT/f"{label}-finance.png"),full_page=True)
@@ -137,6 +165,7 @@ with sync_playwright() as p:
 
         page.get_by_role("searchbox",name="Search participants").fill("DEMO-000071" if label=="desktop" else "DEMO-000072")
         page.get_by_role("button",name="Search",exact=True).click()
+        assert page.evaluate("location.hash")=="#participants-panel"
         assert page.locator("section a[href^='/case/']").count()==1
         assert page.locator(".guardian-search-results").inner_text()=="1 matching fictional participant"
         assert page.get_by_role("searchbox",name="Search participants").get_attribute("aria-describedby")=="participant-search-help"
@@ -149,9 +178,10 @@ with sync_playwright() as p:
         assert page.locator("section a[href^='/case/']").count()==0
         assert page.locator(".guardian-search-results").inner_text()=="0 matching fictional participants"
         page.get_by_role("link",name="Clear participant search",exact=True).click()
-        case_link=page.locator("section a[href^='/case/']").last
+        case_link=page.get_by_role("link",name="Fictional Participant "+("71" if label=="desktop" else "72"),exact=True)
         case_link.click()
         assert page.get_by_role("heading").count()>=1
+        assert page.get_by_role("combobox",name="Case status").input_value()=="Active"
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
 
         # Basic accessible-name and keyboard focus acceptance checks.
