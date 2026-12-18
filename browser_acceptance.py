@@ -177,8 +177,11 @@ with sync_playwright() as p:
         # Leave an admin-only draft so the next staff account can prove isolation.
         page.get_by_label("Display label",exact=True).fill(draft_name)
         page.get_by_role("button",name="Save private draft").click()
-        # Exercise administrator account creation and role-based navigation.
-        page.goto(BASE+"/staff")
+        # Start staff administration from the actual navigation, including at phone width.
+        page.locator(".guardian-nav summary").click()
+        page.get_by_role("navigation",name="Primary navigation").get_by_role("link",name="Team management").click()
+        page.wait_for_url(BASE+"/staff")
+        assert page.get_by_role("heading",name="Team management",exact=True).is_visible()
         page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=username]").fill("browser_case_manager_"+label)
         page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=password]").fill("case-manager-test-password")
         page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("select[name=role]").select_option("case_manager")
@@ -188,7 +191,14 @@ with sync_playwright() as p:
         page.goto(BASE+"/case/1")
         manager="browser_case_manager_"+label
         page.get_by_role("button",name="Assign "+manager,exact=True).click()
-        assert page.get_by_role("button",name="Remove assignment for "+manager).is_visible()
+        remove=page.get_by_role("button",name="Remove assignment for "+manager,exact=True)
+        assert remove.is_visible()
+        remove.click()
+        assignment=page.get_by_role("button",name="Assign "+manager,exact=True)
+        assert assignment.is_visible()
+        assert remove.count()==0
+        assignment.click()
+        assert remove.is_visible()
         # Clear administrator session; case managers must not access staff admin or finance.
         page.context.clear_cookies()
         page.goto(BASE+"/login")
@@ -217,7 +227,11 @@ with sync_playwright() as p:
         assert case_nav.get_by_role("link",name="Financial overview").count()==0
         assert case_nav.get_by_role("link",name="Team management").count()==0
         assert case_nav.get_by_role("link",name="Password").is_visible()
+        case_nav.get_by_role("link",name="Participants",exact=True).click()
+        page.wait_for_url(BASE+"/#participants-panel")
+        assert page.locator("#participants-panel").is_visible()
         case_menu.click()
+        assert not case_nav.is_visible()
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
         page.goto(BASE+"/case/1")
