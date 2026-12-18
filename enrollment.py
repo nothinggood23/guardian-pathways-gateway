@@ -2,6 +2,9 @@
 import ledger
 STATUSES=('Pending','Active','Completed')
 REQUIREMENTS=('Orientation','Education','Completion review')
+class DuplicateEnrollment(ValueError):
+    """The fictional case number already exists."""
+
 def initialize(path):
     with ledger.transaction(path) as c:
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS case_agreement_unique ON cases(agreement)')
@@ -13,7 +16,7 @@ def create(path,number,status):
     if type(number) is not int or not 1<=number<=999999 or status not in STATUSES[:2]: raise ValueError('Invalid enrollment')
     with ledger.transaction(path) as c:
         ref=f'DEMO-{number:06d}'
-        if c.execute('SELECT 1 FROM cases WHERE agreement=?',(ref,)).fetchone(): raise ValueError('Duplicate enrollment')
+        if c.execute('SELECT 1 FROM cases WHERE agreement=?',(ref,)).fetchone(): raise DuplicateEnrollment('Duplicate enrollment')
         i=c.execute('INSERT INTO cases(name,status,agreement) VALUES(?,?,?)',(f'Fictional Participant {number}',status,ref)).lastrowid
         c.executemany('INSERT INTO requirements(case_id,kind) VALUES(?,?)',[(i,k) for k in REQUIREMENTS])
         c.execute('INSERT INTO case_history(case_id,status) VALUES(?,?)',(i,status))

@@ -151,6 +151,24 @@ with sync_playwright() as p:
         page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
         page.get_by_role("button",name="Add test participant").click()
         assert page.get_by_role("heading",name="Participants").is_visible()
+        # Keep the original fictional enrollment intact and offer an accessible correction.
+        assert page.evaluate("location.hash")=="#participants-panel"
+        case_number.fill("71" if label=="desktop" else "72")
+        enrollment_form.get_by_role("combobox",name="Initial case status").select_option("Active")
+        with page.expect_response(lambda r: r.url==BASE+"/enroll" and r.request.method=="POST") as result:
+            enrollment_form.get_by_role("button",name="Add test participant").click()
+        assert result.value.status==409
+        assert enrollment_form.get_by_role("alert").get_by_text("already exists",exact=False).is_visible()
+        assert case_number.get_attribute("aria-invalid")=="true"
+        assert "enrollment-error" in case_number.get_attribute("aria-describedby")
+        assert case_number.input_value()==("71" if label=="desktop" else "72")
+        assert enrollment_form.get_by_role("combobox").input_value()=="Active"
+        assert page.evaluate("document.activeElement.id")=="case-number"
+        page.screenshot(path=str(OUT/f"{label}-enrollment-recovery.png"))
+        case_number.fill("81" if label=="desktop" else "82")
+        enrollment_form.get_by_role("button",name="Add test participant").click()
+        assert not enrollment_form.get_by_role("alert").count()
+        assert page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True).is_visible()
         # Server-side search works without JavaScript and can be cleared.
         clear=page.get_by_role("link",name="Clear participant search",exact=True)
         clear_box=clear.bounding_box()
@@ -182,6 +200,10 @@ with sync_playwright() as p:
         case_link.click()
         assert page.get_by_role("heading").count()>=1
         assert page.get_by_role("combobox",name="Case status").input_value()=="Active"
+        demo_secret=page.get_by_label("New demo portal password",exact=True)
+        assert demo_secret.get_attribute("autocomplete")=="new-password"
+        assert demo_secret.get_attribute("aria-describedby")=="demo-portal-password-help"
+        assert page.get_by_text("Do not reuse a real password.",exact=False).is_visible()
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
 
         # Basic accessible-name and keyboard focus acceptance checks.

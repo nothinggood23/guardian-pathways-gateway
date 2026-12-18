@@ -124,6 +124,43 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(c.post('/staff/disable',data={'username':'admin'}).status_code,403)
         with c.session_transaction() as sess: token=sess['csrf']
         self.assertEqual(c.post('/enroll',data={'csrf':token,'number':'998','status':'Pending'}).status_code,302)
+    def test_enrollment_errors_are_recoverable_and_safe(self):
+        import ledger,staff
+        staff.create(os.environ['DATABASE'],'enrollmentworker','enrollment-worker-password','case_manager')
+        c=self.app.test_client()
+        csrf=self.csrf(c,'/login')
+        self.assertEqual(c.post('/login',data={'csrf':csrf,'username':'enrollmentworker','password':'enrollment-worker-password'}).status_code,302)
+        with c.session_transaction() as sess: csrf=sess['csrf']
+        path=os.environ['DATABASE']
+        def post(number,status):
+            return c.post('/enroll',data={'csrf':csrf,'number':number,'status':status})
+        def counts():
+            with ledger.transaction(path) as db:
+                return [db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+                        for table in ('cases','requirements','case_history','audit')]
+        before=counts()
+        bad=post('<script>never echoed</script>','Active')
+        self.assertEqual(bad.status_code,400)
+        self.assertIn(b'Enter a whole test case number',bad.data)
+        self.assertNotIn(b'never echoed',bad.data)
+        self.assertIn(b'aria-invalid="true" autofocus',bad.data)
+        bad_status=post('773313','Completed')
+        self.assertEqual(bad_status.status_code,400)
+        self.assertIn(b'Choose Pending or Active',bad_status.data)
+        self.assertEqual(counts(),before)
+        saved=post('773313','Active')
+        self.assertEqual(saved.status_code,302)
+        self.assertEqual(saved.headers['Location'],'/#participants-panel')
+        after=counts()
+        self.assertEqual(after,[before[0]+1,before[1]+3,before[2]+1,before[3]+1])
+        duplicate=post('773313','Active')
+        self.assertEqual(duplicate.status_code,409)
+        self.assertIn(b'That fictional case number already exists',duplicate.data)
+        self.assertIn(b'value="773313"',duplicate.data)
+        self.assertIn(b'<option selected>Active</option>',duplicate.data)
+        self.assertEqual(duplicate.headers['Cache-Control'],'no-store')
+        self.assertEqual(counts(),after)
+
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)
