@@ -429,7 +429,7 @@ with sync_playwright() as p:
                 participant.get_by_role("link",name="Download "+sample,exact=True).click()
             assert response.value.path().read_bytes().startswith(b"FICTIONAL DEMO ONLY")
             participant.screenshot(path=str(OUT/f"{label}-fixture-sample-received.png"),full_page=True)
-            participant.get_by_role("link",name="Participant home",exact=True).click()
+            participant.get_by_role("navigation",name="Workspace",exact=True).get_by_role("link",name="Participant home").click()
             participant.get_by_role("link",name="Program check-ins",exact=True).click()
             participant.get_by_role("button",name="Submit orientation check-in",exact=True).press("Enter")
             assert participant.get_by_text("Awaiting staff review",exact=True).is_visible()
