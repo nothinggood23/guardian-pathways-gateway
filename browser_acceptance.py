@@ -44,6 +44,11 @@ with sync_playwright() as p:
         page.screenshot(path=str(OUT/f"{label}-navigation.png"),full_page=True)
         menu.press("Enter")
         assert not nav.is_visible()
+        dashboard=page.locator("main#main-content.guardian-dashboard")
+        assert dashboard.count()==1
+        expected_layout="grid" if label=="desktop" else "block"
+        assert dashboard.evaluate("(el) => getComputedStyle(el).display")==expected_layout
+        assert dashboard.locator(":scope > section").count()>=4
         page.screenshot(path=str(OUT/f"{label}-dashboard.png"),full_page=True)
         page.get_by_role("link",name="Financial overview").click()
         assert page.get_by_role("heading",name="Financial overview").is_visible()
