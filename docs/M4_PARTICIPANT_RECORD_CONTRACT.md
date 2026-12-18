@@ -31,3 +31,14 @@ preset isolation, then restores the pre-upgrade backup and boots the old source 
 No new records are represented as surviving that deliberate rollback. The check also
 covers the visible accessible labels on the current participant sign-in form.
 It does not replace broader release and manual accessibility gates.
+
+
+### Fictional case status editor
+
+The profile exposes only the next permitted status, names outstanding fictional
+requirements, and explains when a case has no further changes. Every status
+form carries the status it displayed; stale submissions receive an explicit
+409 showing the currently saved status. The transition, history and audit
+rows are committed together, with staff authorization and completion rules
+rechecked in the transaction. The behavior is simulation only; it produces
+no real-world compliance decision, notification, penalty, or payment.

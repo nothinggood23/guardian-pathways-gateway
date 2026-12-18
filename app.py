@@ -277,24 +277,37 @@ def enroll():
 @app.route('/case/<int:i>',methods=['GET','POST'])
 def profile(i):
  if request.method=='POST':
+  actor=(session.get('username'),session.get('staff_version'))
+  expected=request.form.get('expected')
   try:
-   if 'kind' in request.form: enrollment.mark(DB,i,request.form['kind'])
-   else: enrollment.update(DB,i,request.form['status'])
-  except (ValueError,KeyError): abort(400)
-  return redirect(f'/case/{i}')
+   if 'kind' in request.form:
+    enrollment.mark(DB,i,request.form['kind'],actor=actor)
+   else:
+    if expected not in enrollment.STATUSES: abort(400)
+    enrollment.update(DB,i,request.form.get('status'),expected=expected,actor=actor)
+  except PermissionError: abort(403)
+  except enrollment.StatusConflict:
+   return show_profile(i,'Another session changed this case status. Review the current status before trying again.'),409
+  except ValueError:
+   return show_profile(i,'That change is not available. Check the current status and fictional requirements.'),400
+  return redirect(f'/case/{i}#program-status')
+ return show_profile(i)
+
+def show_profile(i,status_error=None):
  with ledger.transaction(DB) as c:
   p=c.execute('SELECT * FROM cases WHERE id=?',(i,)).fetchone()
   if not p: abort(404)
   req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
   hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
- return profile_page(p,req,hist)
+ return profile_page(p,req,hist,status_error=status_error)
 
-def profile_page(p,req,hist,error=None,draft=None):
+def profile_page(p,req,hist,error=None,draft=None,status_error=None):
  try:
   state,saved_draft=case_records.view(DB,p['id'],session.get('username'),session.get('staff_version'))
   managers=case_records.assignment_options(DB,p['id'],session.get('username'),session.get('staff_version')) if session.get('role')=='admin' else None
  except PermissionError: abort(403)
- return render_template_string(STYLE+PROFILE+PROFILE_LABEL+PROFILE_ASSIGNMENTS,p=p,req=req,hist=hist,state=state,error=error,draft=draft,saved_draft=saved_draft,managers=managers)
+ next_status,remaining=enrollment.status_guidance(p['status'],req)
+ return render_template_string(STYLE+PROFILE+PROFILE_LABEL+PROFILE_ASSIGNMENTS,p=p,req=req,hist=hist,state=state,error=error,draft=draft,saved_draft=saved_draft,managers=managers,next_status=next_status,remaining=remaining,status_error=status_error)
 
 @app.post('/case/<int:i>/label')
 def profile_label(i):
@@ -325,7 +338,16 @@ def profile_label(i):
   else: message=str(exc)
   return profile_page(p,req,hist,error=message,draft=draft[:60]),409 if conflict else 400
  return redirect(f'/case/{i}#case-display-label')
-PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Program status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><label for="profile-case-status" class="guardian-field-label">Case status</label><select id="profile-case-status" name=status>{% for status in ("Pending","Active","Completed") %}<option{% if p.status==status %} selected{% endif %}>{{status}}</option>{% endfor %}</select><button>Update</button></form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
+PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete: {{r.kind}}</button>{% endif %}</form>{% endfor %}</section><section id="program-status" aria-labelledby="program-status-heading"><h2 id="program-status-heading">Program status</h2>
+<p id="current-program-status">Current fictional status: <strong>{{p.status}}</strong></p>
+{% if status_error %}<p class="guardian-form-error" id="program-status-error" role="alert">{{status_error}}</p>{% endif %}
+<p id="case-status-help">{% if p.status=='Pending' %}Activate the case before marking fictional requirements complete.{% elif p.status=='Completed' %}This fictional case is complete. No further status changes are available.{% elif remaining %}Complete these fictional requirements before closing the case: {{remaining|join(', ')}}.{% else %}All fictional requirements are complete. You can now close the case.{% endif %}</p>
+<form method=post action="/case/{{p.id}}">
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=expected value="{{p.status}}">
+<label for="profile-case-status" class="guardian-field-label">Case status</label>
+<select id="profile-case-status" name=status aria-describedby="case-status-help{% if status_error %} program-status-error{% endif %}"{% if status_error %} autofocus{% endif %}><option selected>{{p.status}}</option>{% if next_status %}<option{% if next_status=='Completed' and remaining %} disabled{% endif %}>{{next_status}}</option>{% endif %}</select>
+{% if next_status %}<button>Update case status</button>{% endif %}
+</form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
 PROFILE_LABEL="""<section id="case-display-label" aria-labelledby="display-label-heading"><h2 id="display-label-heading">Fictional display label</h2>
 <p id="saved-case-label">Current label: {{state.label or 'None set'}}</p>
 {% if state.editable %}

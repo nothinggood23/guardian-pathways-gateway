@@ -220,6 +220,33 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(worker.post(label,data={'csrf':wtoken,'version':'1','label':'No longer assigned'}).status_code,403)
         self.assertIn(b'Current label: Assigned fiction',admin.get('/case/1').data)
 
+    def test_case_status_requires_fresh_state_and_all_requirements(self):
+        import enrollment,ledger
+        path=os.environ['DATABASE']
+        cid=enrollment.create(path,772814,'Pending')
+        c=self.app.test_client()
+        token=self.csrf(c,'/login')
+        self.assertEqual(c.post('/login',data={'csrf':token,'username':'admin','password':'demo-test-password'}).status_code,302)
+        with c.session_transaction() as sess: token=sess['csrf']
+        route=f'/case/{cid}'
+        def change(expected,next_status):
+            return c.post(route,data={'csrf':token,'expected':expected,'status':next_status})
+        self.assertEqual(change('Pending','Completed').status_code,400)
+        self.assertEqual(change('Pending','Active').status_code,302)
+        old=change('Pending','Active')
+        self.assertEqual(old.status_code,409)
+        self.assertIn(b'Another session changed this case status',old.data)
+        self.assertIn(b'<option selected>Active</option>',old.data)
+        self.assertEqual(change('Active','Completed').status_code,400)
+        for requirement in enrollment.REQUIREMENTS:
+            self.assertEqual(c.post(route,data={'csrf':token,'kind':requirement}).status_code,302)
+        self.assertEqual(change('Active','Completed').status_code,302)
+        self.assertEqual(change('Completed','Pending').status_code,400)
+        with ledger.transaction(path) as db:
+            self.assertEqual([r[0] for r in db.execute('SELECT status FROM case_history WHERE case_id=? ORDER BY id',(cid,))],
+                             ['Pending','Active','Completed'])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit WHERE action='demo status change' AND target=?",(cid,)).fetchone()[0],2)
+
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)

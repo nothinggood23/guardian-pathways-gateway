@@ -279,10 +279,37 @@ with sync_playwright() as p:
         page.get_by_role("link",name="Cancel enrollment").click()
         assert not page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True).count()
         case_number.fill("81" if label=="desktop" else "82")
+        enrollment_form.get_by_role("combobox",name="Initial case status").select_option("Pending")
         enrollment_form.get_by_role("button",name="Review fictional enrollment").click()
         page.get_by_role("button",name="Confirm fictional enrollment").click()
         assert not enrollment_form.get_by_role("alert").count()
         assert page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True).is_visible()
+        # A stale status editor must recover without adding another history entry.
+        review_case=page.get_by_role("link",name="Fictional Participant "+("81" if label=="desktop" else "82"),exact=True)
+        directory_url=page.url
+        review_case.click()
+        profile_url=page.url.split("#",1)[0]
+        older=context.new_page()
+        older.goto(profile_url)
+        for current in (page,older):
+            current.get_by_role("combobox",name="Case status").select_option("Active")
+        page.get_by_role("button",name="Update case status").click()
+        with older.expect_response(lambda r:r.url==profile_url and r.request.method=="POST") as stale:
+            older.get_by_role("button",name="Update case status").click()
+        assert stale.value.status==409
+        assert older.get_by_role("alert").get_by_text("Another session changed",exact=False).is_visible()
+        assert older.get_by_role("combobox",name="Case status").input_value()=="Active"
+        assert older.get_by_role("option",name="Completed").is_disabled()
+        older.close()
+        for requirement in ("Orientation","Education","Completion review"):
+            page.get_by_role("button",name=f"Mark complete: {requirement}",exact=True).click()
+        assert page.get_by_role("option",name="Completed").is_enabled()
+        page.get_by_role("combobox",name="Case status").select_option("Completed")
+        page.get_by_role("button",name="Update case status").click()
+        assert page.get_by_text("Current fictional status: Completed").is_visible()
+        assert page.get_by_role("button",name="Update case status").count()==0
+        page.locator("#program-status").screenshot(path=str(OUT/f"{label}-status-completed.png"))
+        page.goto(directory_url)
         # Server-side search works without JavaScript and can be cleared.
         clear=page.get_by_role("link",name="Clear participant search",exact=True)
         clear_box=clear.bounding_box()
