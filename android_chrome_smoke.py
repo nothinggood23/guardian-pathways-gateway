@@ -86,9 +86,60 @@ def run():
         page.goto(profile)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
         page.screenshot(path=str(out/"android-manager.png"))
+        # The assigned manager prepares one built-in sample; no file or free text.
+        participant_password = "android-synthetic-participant-only"
+        page.get_by_label("New demo portal password", exact=True).fill(participant_password)
+        page.get_by_role("button", name="Set or reset demo password", exact=True).click()
+        page.get_by_role("link", name="Documents and reminders", exact=True).click()
+        page.get_by_label("Sample document", exact=True).select_option("orientation-v1")
+        page.get_by_role("button", name="Create request and draft", exact=True).click()
+        page.get_by_role("button", name="Approve reminder", exact=True).click()
+
+        def participant_login():
+            context.clear_cookies()
+            page.goto(base + "/participant/login")
+            page.get_by_label("Case number", exact=True).fill(profile.rsplit("/", 1)[-1])
+            page.get_by_label("Password", exact=True).fill(participant_password)
+            page.get_by_role("button", name="Sign in", exact=True).click()
+            page.wait_for_url(base + "/participant")
+            assert page.get_by_role("heading", name="Fictional Participant A", exact=True).is_visible()
+
+        participant_login()
+        assert page.goto(profile + "/documents").status == 403
+        page.goto(base + "/participant")
+        page.get_by_role("link", name="Documents and reminders", exact=True).click()
+        assert page.get_by_text("Friendly reminder:", exact=False).is_visible()
+        assert page.locator("input[type=file]").count() == 0
+        page.get_by_role("button", name="Submit sample: Sample orientation form", exact=True).click()
+        assert page.get_by_role("status").get_by_text("Fictional sample received.").is_visible()
+        assert page.get_by_text("No active reminders.", exact=False).is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+        page.screenshot(path=str(out / "android-participant-sample.png"))
+        page.get_by_role("navigation", name="Workspace", exact=True).get_by_role(
+            "link", name="Participant home"
+        ).click()
+        page.get_by_role("link", name="Program check-ins", exact=True).click()
+        page.get_by_role("button", name="Submit orientation check-in", exact=True).click()
+        assert page.get_by_text("Awaiting staff review", exact=True).is_visible()
+
+        context.clear_cookies()
+        login(page, base, user, password)
+        page.goto(profile)
+        page.get_by_role("link", name="Program check-ins", exact=True).click()
+        page.get_by_role("button", name="Acknowledge orientation check-in", exact=True).click()
+        participant_login()
+        assert page.get_by_text("Orientation — Pending", exact=True).is_visible()
+        page.get_by_role("link", name="Program check-ins", exact=True).click()
+        assert page.get_by_text("Acknowledged", exact=True).is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+        page.screenshot(path=str(out / "android-participant-checkin.png"))
+        page.get_by_role("link", name="Participant home", exact=True).click()
+        page.get_by_role("button", name="Sign out", exact=True).click()
+        page.wait_for_url(base + "/login")
+        assert page.goto(base + "/participant/checkins").status == 401
         page.close()
     (out/"android-client.json").write_text(json.dumps(evidence,indent=2)+"\n")
-    print("PASS: genuine Android Chrome admin and case manager staff workflow")
+    print("PASS: genuine Android Chrome staff and fictional participant workflows")
 
 
 if __name__=="__main__":
