@@ -63,6 +63,16 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Sign in").click()
         page.wait_for_url(BASE+"/")
         assert page.get_by_role("heading",name="Participants").is_visible()
+        # Navigation must not advertise routes denied to case managers.
+        case_menu=page.locator(".guardian-nav summary")
+        case_menu.click()
+        case_nav=page.get_by_role("navigation",name="Primary navigation")
+        assert case_nav.is_visible()
+        assert case_nav.get_by_role("link",name="Participants").is_visible()
+        assert case_nav.get_by_role("link",name="Financial overview").count()==0
+        assert case_nav.get_by_role("link",name="Team management").count()==0
+        assert case_nav.get_by_role("link",name="Password").is_visible()
+        case_menu.click()
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
         page.goto(BASE+"/")
