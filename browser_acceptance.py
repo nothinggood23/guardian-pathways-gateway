@@ -523,5 +523,62 @@ with sync_playwright() as p:
                 assert not failures, f"axe accessibility violations at {route}: {failures}; metadata={metadata}"
         assert not errors,errors
         context.close()
+    # Run the whole enrollment -> assignment -> draft -> save flow at each width.
+    for width, number in ((320, 731320), (390, 731390)):
+        with browser.new_context(viewport={"width":width,"height":740}) as admin_context, \
+             browser.new_context(viewport={"width":width,"height":740}) as manager_context:
+            admin=admin_context.new_page()
+            manager_page=manager_context.new_page()
+
+            def narrow_login(tab, username, password):
+                tab.goto(BASE+"/login")
+                tab.get_by_label("Username",exact=True).fill(username)
+                tab.get_by_label("Password",exact=True).fill(password)
+                tab.get_by_role("button",name="Sign in",exact=True).click()
+                tab.wait_for_url(BASE+"/")
+
+            def no_overflow(tab):
+                assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), (width,tab.url)
+
+            narrow_login(admin,"admin","browser-test-password")
+            enrollment=admin.locator("form[action='/enroll/review']")
+            enrollment.get_by_role("spinbutton",name="Fictional case number").fill(str(number))
+            enrollment.get_by_role("combobox",name="Initial case status").select_option("Active")
+            no_overflow(admin)
+            enrollment.get_by_role("button",name="Review fictional enrollment").click()
+            assert admin.get_by_role("heading",name="Review fictional enrollment",exact=True).is_visible()
+            assert admin.get_by_text("No record has been created yet.",exact=False).is_visible()
+            no_overflow(admin)
+            admin.get_by_role("button",name="Confirm fictional enrollment",exact=True).click()
+            admin.get_by_role("link",name=f"Fictional Participant {number}",exact=True).click()
+            profile=admin.url.split("#",1)[0]
+            no_overflow(admin)
+
+            account="browser_case_manager_mobile"
+            narrow_login(manager_page,account,"case-manager-test-password")
+            assert manager_page.goto(profile).status==200
+            assert manager_page.get_by_label("Display label",exact=True).count()==0
+            admin.get_by_role("button",name="Assign "+account,exact=True).click()
+            manager_page.reload()
+            label_input=manager_page.get_by_label("Display label",exact=True)
+            original=manager_page.locator("#saved-case-label").inner_text()
+            saved_label=f"Synthetic narrow profile {width}"
+            label_input.fill(saved_label)
+            manager_page.get_by_role("button",name="Save private draft",exact=True).click()
+            manager_page.reload()
+            assert label_input.input_value()==saved_label
+            assert manager_page.locator("#saved-case-label").inner_text()==original
+            no_overflow(manager_page)
+            manager_page.get_by_role("button",name="Save display label",exact=True).click()
+            assert manager_page.get_by_text("Current label: "+saved_label,exact=True).is_visible()
+            assert manager_page.get_by_text("Private saved draft:",exact=False).count()==0
+            no_overflow(manager_page)
+            manager_page.locator("#case-display-label").screenshot(path=str(OUT/f"m4-complete-journey-{width}.png"))
+            admin.get_by_role("button",name="Remove assignment for "+account,exact=True).click()
+            manager_page.reload()
+            assert manager_page.get_by_label("Display label",exact=True).count()==0
+            assert manager_page.get_by_text("Current label: "+saved_label,exact=True).is_visible()
+            no_overflow(manager_page)
+            print(f"PASS: M4 enrollment, assignment, draft and save at {width}px")
     browser.close()
 print("Chromium desktop/mobile acceptance passed; screenshots saved.")
