@@ -46,3 +46,23 @@ Staff can visit `/staff/mfa` after login, enter the displayed 32-character Base3
 ## Verification and deployment
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for local Docker setup, required environment variables, an acceptance checklist, and explicit limitations. The `/health` endpoint provides a minimal status response. Staff TOTP codes are consumed at most once per time step; this is not a substitute for production identity management.
+
+### Participant workspace (fictional data only)
+
+Open a test participant's profile as an administrator or case manager and choose
+**Documents and reminders**. A document request creates a local template draft.
+Staff may approve, dismiss, or withdraw it. An approved reminder is visible only
+inside that participant's demo portal from the date shown. Uploading the requested
+file marks it received and cancels the reminder atomically. The portal does not
+send SMS/email, call an AI service, or contact a payment provider.
+
+Only fictitious PDF and UTF-8 text attachments of up to 512 KB are accepted,
+once per request, with a limit of 25 requests per participant. The original
+filename is not stored; files are downloaded as attachments. Upload validation
+is not malware scanning. **Test invoice** is an attachment category, not a
+billing or collection tool. Do not upload real participant, financial, or
+government records or operate this as a service for real participants.
+
+The two new SQLite tables are additive. Standard database backups include
+the fictional attachments; protect copies of the demo database accordingly.
+No contacts are imported from the separate Android app.

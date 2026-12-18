@@ -2,6 +2,7 @@ import os,secrets,hmac,sqlite3
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
 import ledger,enrollment,accounts,finance,staff,totp
+import document_views
 app=Flask(__name__)
 @app.template_filter('money')
 def money(cents):
@@ -23,14 +24,19 @@ form{margin:10px 0}p{color:var(--muted)}code{overflow-wrap:anywhere}::selection{
 </style>"""
 @app.before_request
 def guard():
+ if request.endpoint in document_views.UPLOAD_ENDPOINTS:
+  request.max_content_length=576*1024
+  request.max_form_memory_size=64*1024
+  request.max_form_parts=4
  if request.method=='POST' and (not session.get('csrf') or not hmac.compare_digest(session['csrf'],request.form.get('csrf',''))): abort(403)
  if request.endpoint in ('login','participant_login','mfa_challenge','health','static'): return
- if request.endpoint in ('participant_home','logout') and session.get('participant'): return
+ if (request.endpoint in ('participant_home','logout') or request.endpoint in document_views.PARTICIPANT_ENDPOINTS) and session.get('participant'): return
+ if request.endpoint in document_views.PARTICIPANT_ENDPOINTS: abort(403) if session.get('staff') else abort(401)
  if session.get('staff'):
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
   if not role: session.clear(); abort(401)
   if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
-  if request.endpoint in ('enroll','profile','credentials') and role not in ('admin','case_manager'): abort(403)
+  if (request.endpoint in ('enroll','profile','credentials') or request.endpoint in document_views.STAFF_ENDPOINTS) and role not in ('admin','case_manager'): abort(403)
   if request.endpoint in ('staff_admin','staff_disable','staff_reset') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
 @app.get('/health')
@@ -117,7 +123,7 @@ def profile(i):
   req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
   hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
  return render_template_string(STYLE+PROFILE,p=p,req=req,hist=hist)
-PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Password&quot; type=password name=password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Program status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><select aria-label=&quot;Case status&quot; name=status><option>Pending</option><option>Active</option><option>Completed</option></select><button>Update</button></form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
+PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><p><a href="/case/{{p.id}}/documents">Documents and reminders</a></p><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Password&quot; type=password name=password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Program status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><select aria-label=&quot;Case status&quot; name=status><option>Pending</option><option>Active</option><option>Completed</option></select><button>Update</button></form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
 @app.get('/finance')
 def financial_center():
  try:
@@ -145,14 +151,14 @@ def participant_login():
   if not proof: abort(403)
   session.clear(); session.update(participant=i,proof=proof,csrf=secrets.token_hex(32)); session.permanent=True; return redirect('/participant')
  session.setdefault('csrf',secrets.token_hex(32))
- return render_template_string(STYLE+"<h1>Fictional participant login</h1><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Case number&quot; type=number name=case required><input aria-label=&quot;Password&quot; type=password name=password required><button>Sign in</button></form><a href=/login>Staff login</a>")
+ return render_template_string(STYLE+"<h1>Fictional participant login</h1><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label='Case number' type=number name=case required><input aria-label='Password' type=password name=password required><button>Sign in</button></form><a href=/login>Staff login</a>")
 @app.get('/participant')
 def participant_home():
  if not session.get('participant'): abort(403)
  try: data=accounts.snapshot(DB,session['participant'],session.get('proof'))
  except PermissionError: session.clear(); abort(403)
  return render_template_string(STYLE+PARTICIPANT,**data)
-PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simulated payments only.</p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>{{p.name}}</h2>{{p.agreement}} · {{p.status}}</section><section><h2>Program milestones</h2>{% for r in req %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endfor %}</section><section><h2>Payment plan summary</h2>{% for o in obs %}<p>{{o.category}} · {{o.balance|money}} remaining</p>{% endfor %}</section><section><h2>Transaction history</h2>{% for e in entries %}<p>SIM-{{e.id}} · {{e.cents|money}} · {{e.created}}</p>{% endfor %}</section>"""
+PARTICIPANT="""<h1>Guardian Pathways — Demo</h1><p>Fictional records and simulated payments only.</p><p><a href="/participant/documents">Documents and reminders</a></p><form method=post action=/logout><input type=hidden name=csrf value='{{session.csrf}}'><button>Sign out</button></form><section><h2>{{p.name}}</h2>{{p.agreement}} · {{p.status}}</section><section><h2>Program milestones</h2>{% for r in req %}<p>{{r.kind}} — {{'Complete' if r.done else 'Pending'}}</p>{% endfor %}</section><section><h2>Payment plan summary</h2>{% for o in obs %}<p>{{o.category}} · {{o.balance|money}} remaining</p>{% endfor %}</section><section><h2>Transaction history</h2>{% for e in entries %}<p>SIM-{{e.id}} · {{e.cents|money}} · {{e.created}}</p>{% endfor %}</section>"""
 
 @app.route('/staff',methods=['GET','POST'])
 def staff_admin():
@@ -216,3 +222,6 @@ def staff_mfa():
   nonce,secret=staff.begin_mfa_enrollment(DB,session['username'])
   session['mfa_enrollment']=nonce
  return render_template_string(STYLE+"""<h1>Set up authenticator</h1><p>Keep this secret private. Add it manually to a TOTP authenticator application. The secret is shown only during enrollment.</p><section><code>{{secret}}</code></section><p>Account: {{username}} · Issuer: Guardian Pathways Demo · 30-second six-digit codes</p><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input aria-label=&quot;Authenticator code&quot; name=code pattern='[0-9]{6}' maxlength=6 required placeholder='Six-digit code'><button>Activate and sign out</button></form>""",secret=secret,username=session['username'])
+
+
+document_views.setup(app, DB, STYLE)

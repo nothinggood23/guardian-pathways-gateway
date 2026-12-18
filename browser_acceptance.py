@@ -8,7 +8,7 @@ OUT=Path("browser-artifacts")
 OUT.mkdir(exist_ok=True)
 
 with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True)
+    browser=p.chromium.launch(headless=True, executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
     for label,viewport in [("desktop",{"width":1440,"height":900}),("mobile",{"width":390,"height":844})]:
         # Test-only CSP bypass permits axe injection; production CSP stays unchanged.
         context=browser.new_context(viewport=viewport,device_scale_factor=1,bypass_csp=True)
@@ -66,6 +66,54 @@ with sync_playwright() as p:
         case_link.click()
         assert page.get_by_role("heading").count()>=1
         page.screenshot(path=str(OUT/f"{label}-case-profile.png"),full_page=True)
+
+        # Actual staff -> participant -> staff document and reminder workflow.
+        case_id = page.url.rsplit('/', 1)[-1]
+        page.locator("form[action$='/credentials'] input[name=password]").fill("browser-participant-password")
+        page.get_by_role("button", name="Set or reset demo password").click()
+        page.get_by_role("link", name="Documents and reminders").click()
+        workspace_url = page.url
+        assert page.get_by_role("heading", name="Participant workspace").is_visible()
+        sample = "Sample orientation form"
+        page.get_by_label("Document title").fill(sample)
+        page.get_by_role("button", name="Create request and draft").click()
+        assert page.get_by_text("Needs review", exact=True).is_visible()
+        page.screenshot(path=str(OUT/f"{label}-workspace-draft.png"), full_page=True)
+        page.get_by_role("button", name="Approve reminder").click()
+        assert page.get_by_text("Approved for demo inbox", exact=True).is_visible()
+        participant_context = browser.new_context(viewport=viewport)
+        participant = participant_context.new_page()
+        participant.goto(BASE+"/participant/login")
+        participant.get_by_label("Case number").fill(case_id)
+        participant.get_by_label("Password").fill("browser-participant-password")
+        participant.get_by_role("button", name="Sign in").click()
+        participant.get_by_role("link", name="Documents and reminders").click()
+        assert participant.get_by_text("Friendly reminder:", exact=False).is_visible()
+        participant.screenshot(path=str(OUT/f"{label}-participant-reminder.png"), full_page=True)
+        participant.get_by_label("File for "+sample).set_input_files({
+            "name":"fictional-orientation.txt","mimeType":"text/plain",
+            "buffer":b"Fictional orientation sample only."
+        })
+        participant.get_by_role("button", name="Upload document").click()
+        assert participant.get_by_text("Fictional document received.", exact=True).is_visible()
+        assert participant.get_by_text("No active reminders.", exact=False).is_visible()
+        participant.screenshot(path=str(OUT/f"{label}-participant-document-received.png"), full_page=True)
+        with participant.expect_download() as dl:
+            participant.get_by_role("link", name="Download "+sample).click()
+        assert dl.value.path().read_bytes() == b"Fictional orientation sample only."
+        participant_context.close()
+        page.goto(workspace_url)
+        assert page.get_by_text("Cancelled", exact=True).is_visible()
+        if label == "mobile":
+            page.set_viewport_size({"width":320,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2")
+            page.set_viewport_size(viewport)
+        page.screenshot(path=str(OUT/f"{label}-workspace-cancelled.png"), full_page=True)
+        if os.environ.get("AXE_SCRIPT"):
+            page.add_script_tag(path=os.environ["AXE_SCRIPT"])
+            findings=page.evaluate("""async () => (await axe.run(document, {runOnly: {type:'tag',
+                values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v => v.id)""")
+            assert not findings, findings
 
         # Basic accessible-name and keyboard focus acceptance checks.
         for route in ["/login", "/", "/finance" if label=="desktop" else "/case/1"]:
