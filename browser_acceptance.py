@@ -55,6 +55,22 @@ with sync_playwright() as p:
         assert page.get_by_role("navigation",name="Dashboard sections").is_visible()
         assert page.locator("section#participants-panel").count()==1
         assert page.locator("section#plans-panel").count()==1
+        # Overview metrics reflow to one column on mobile, two on desktop.
+        metrics=page.locator(".guardian-overview .guardian-metric")
+        assert metrics.count()==2
+        assert "Fictional cases shown" in metrics.nth(0).inner_text()
+        assert "Simulated outstanding balance" in metrics.nth(1).inner_text()
+        expected_columns=1 if label=="mobile" else 2
+        assert len(page.locator(".guardian-overview").evaluate("(el) => getComputedStyle(el).gridTemplateColumns.split(' ')"))==expected_columns
+        # Search is a named landmark and Clear explains its purpose.
+        search_form=page.get_by_role("search")
+        assert search_form.count()==1
+        assert search_form.get_by_role("link",name="Clear participant search").is_visible()
+        # Anchor shortcuts expose their target panel and visually highlight it.
+        page.get_by_role("navigation",name="Dashboard sections").get_by_role("link",name="Participants").click()
+        assert page.evaluate("location.hash")=="#participants-panel"
+        assert page.locator("#participants-panel:target").count()==1
+        assert page.locator("#participants-panel").evaluate("(el) => getComputedStyle(el).borderTopColor")=="rgb(227, 191, 125)"
         page.screenshot(path=str(OUT/f"{label}-dashboard.png"),full_page=True)
         page.get_by_role("link",name="Financial overview").click()
         assert page.get_by_role("heading",name="Financial overview").is_visible()
