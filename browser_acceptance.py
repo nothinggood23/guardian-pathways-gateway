@@ -26,6 +26,13 @@ with sync_playwright() as p:
         assert page.get_by_role("heading",name="Guardian Pathways",exact=True).is_visible()
         assert "FICTIONAL SIMULATION ONLY" in page.locator("body").inner_text()
         assert page.get_by_role("link",name="Team management").is_visible()
+        # Keyboard users can bypass the navigation and reach the main landmark.
+        skip=page.get_by_role("link",name="Skip to main content")
+        assert skip.count()==1
+        assert page.locator("main#main-content").count()==1
+        skip.focus()
+        assert skip.evaluate("(el) => getComputedStyle(el).top") != "-100px"
+        assert skip.get_attribute("href")=="#main-content"
         # Verify native navigation by keyboard at both viewport sizes.
         menu=page.locator(".guardian-nav summary")
         assert menu.is_visible()
