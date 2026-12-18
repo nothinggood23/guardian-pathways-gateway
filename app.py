@@ -53,7 +53,7 @@ def headers(r):
    if role in ('admin','finance_officer'): links.append(('/finance','Financial overview'))
    if role=='admin': links.append(('/staff','Team management'))
    items=''.join('<a href="'+url+'">'+label+'</a>' for url,label in links)
-   navigation='<header class="guardian-shell"><a class="guardian-brand" href="/">GUARDIAN <span>PATHWAYS</span></a><details class="guardian-nav"><summary aria-label="Toggle navigation">Menu</summary><nav aria-label="Primary navigation">'+items+'</nav></details></header>'
+   navigation='<header class="guardian-shell"><a class="guardian-brand" href="/">GUARDIAN <span>PATHWAYS</span></a><details class="guardian-nav"><summary>Menu</summary><nav aria-label="Primary navigation">'+items+'</nav></details></header>'
   r.set_data("<!doctype html><html lang='en'><head><meta charset='utf-8'><title>"+title+"</title></head><body>"+navigation+fragment+"</body></html>")
  r.headers.update({'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}); return r
 @app.route('/login',methods=['GET','POST'])
