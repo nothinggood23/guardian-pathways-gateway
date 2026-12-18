@@ -113,6 +113,12 @@ with sync_playwright() as p:
         page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
         # Case manager can create a fictional enrollment and inspect its profile.
         page.goto(BASE+"/")
+        enrollment_form=page.locator("form[action='/enroll']")
+        case_number=enrollment_form.get_by_role("spinbutton",name="Fictional case number")
+        assert case_number.get_attribute("aria-describedby")=="case-number-help"
+        assert enrollment_form.get_by_text("No real participant details.",exact=False).is_visible()
+        assert enrollment_form.get_by_role("combobox",name="Initial case status").is_visible()
+        assert case_number.get_attribute("min")=="1" and case_number.get_attribute("max")=="999999"
         page.locator("form[action='/enroll'] input[name=number]").fill("71" if label=="desktop" else "72")
         page.locator("form[action='/enroll'] select[name=status]").select_option("Active")
         page.get_by_role("button",name="Add test participant").click()
