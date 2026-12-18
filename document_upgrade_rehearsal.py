@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from m4_upgrade_acceptance import LEGACY_FIXTURE, ROOT, compare_old
 from backup_restore_drill import snapshot
 
-DOC_TABLES = ("demo_document_requests", "demo_document_receipts")
+DOC_TABLES = ("demo_document_requests", "demo_document_receipts", "fictional_checkins")
 
 
 def rehearsal(previous):
