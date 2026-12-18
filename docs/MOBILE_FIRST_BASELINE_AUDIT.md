@@ -30,3 +30,6 @@ Main branch of `nothinggood23/guardian-pathways-gateway`: `README.md`, `app.py`,
 
 ## Hard constraints
 No live payment collection; clearly mark all financial actions as simulations. Never impersonate government/court or military officials. Preserve existing records and role access until verified migration and tests succeed. No desktop-only functionality. Do not report tests as passed until executed.
+
+## CI baseline verification (2026-12-18)
+GitHub Actions run [50219301700](https://github.com/nothinggood23/guardian-pathways-gateway/actions/runs/50219301700) for commit `adba437fa022cfe7f980fe8a7e24f232ca2c1685` completed with `success`. Inspected job list: `isolated-host` success, `browser` success (desktop/mobile Chromium, axe setup, backup/restore), and `test` success. This is a verified pre-redesign baseline, not evidence that the requested new features exist. `main` has subsequently advanced to `3f398ca22a59ddb54bffbd482411eabd90b98caa`; reconcile it before application changes.
