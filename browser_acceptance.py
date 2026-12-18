@@ -109,6 +109,26 @@ with sync_playwright() as p:
             if slug=="mfa-setup":
                 page.locator("code").evaluate("(el) => { el.textContent = '[REDACTED TEST SECRET]'; }")
             page.screenshot(path=str(OUT/f"{label}-{slug}.png"),full_page=True)
+        # Two independent tab views exercise stale-version recovery on a fictional label.
+        page.goto(BASE+"/case/1")
+        other=context.new_page()
+        other.goto(BASE+"/case/1")
+        first=f"Demo label {label}"
+        draft=f"Reviewed label {label}"
+        page.get_by_label("Display label",exact=True).fill(first)
+        page.get_by_role("button",name="Save display label").click()
+        assert page.get_by_text(f"Current label: {first}",exact=True).is_visible()
+        other.get_by_label("Display label",exact=True).fill(draft)
+        with other.expect_response(lambda r:r.url==BASE+"/case/1/label" and r.request.method=="POST") as save:
+            other.get_by_role("button",name="Save display label").click()
+        assert save.value.status==409
+        assert other.get_by_role("alert").get_by_text("Someone saved another version",exact=False).is_visible()
+        assert other.get_by_text(f"Current label: {first}",exact=True).is_visible()
+        assert other.get_by_label("Display label",exact=True).input_value()==draft
+        other.screenshot(path=str(OUT/f"{label}-case-label-conflict.png"),full_page=True)
+        other.get_by_role("button",name="Save reviewed label").click()
+        assert other.get_by_text(f"Current label: {draft}",exact=True).is_visible()
+        other.close()
         # Exercise administrator account creation and role-based navigation.
         page.goto(BASE+"/staff")
         page.locator("form").filter(has=page.get_by_role("button",name="Create")).locator("input[name=username]").fill("browser_case_manager_"+label)
@@ -117,6 +137,10 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Create",exact=True).click()
         assert ("browser_case_manager_"+label) in page.locator("body").inner_text()
         page.screenshot(path=str(OUT/f"{label}-staff-created.png"),full_page=True)
+        page.goto(BASE+"/case/1")
+        manager="browser_case_manager_"+label
+        page.get_by_role("button",name="Assign "+manager,exact=True).click()
+        assert page.get_by_role("button",name="Remove assignment for "+manager).is_visible()
         # Clear administrator session; case managers must not access staff admin or finance.
         page.context.clear_cookies()
         page.goto(BASE+"/login")
@@ -137,6 +161,11 @@ with sync_playwright() as p:
         case_menu.click()
         assert page.goto(BASE+"/staff").status==403
         assert page.goto(BASE+"/finance").status==403
+        page.goto(BASE+"/case/1")
+        page.get_by_label("Display label",exact=True).fill("Assigned fictional case "+label)
+        page.get_by_role("button",name="Save display label").click()
+        assert page.get_by_text("Current label: Assigned fictional case "+label).is_visible()
+        assert page.get_by_role("heading",name="Fictional case assignments").count()==0
         page.goto(BASE+"/")
         page.screenshot(path=str(OUT/f"{label}-case-manager.png"),full_page=True)
         # Case manager can create a fictional enrollment and inspect its profile.
@@ -200,6 +229,8 @@ with sync_playwright() as p:
         case_link.click()
         assert page.get_by_role("heading").count()>=1
         assert page.get_by_role("combobox",name="Case status").input_value()=="Active"
+        assert page.get_by_role("button",name="Save display label").count()==0
+        assert page.get_by_text("Only administrators and assigned case managers",exact=False).is_visible()
         demo_secret=page.get_by_label("New demo portal password",exact=True)
         assert demo_secret.get_attribute("autocomplete")=="new-password"
         assert demo_secret.get_attribute("aria-describedby")=="demo-portal-password-help"

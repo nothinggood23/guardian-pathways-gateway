@@ -1,6 +1,6 @@
 # M4 participant records: implementation contract (fictional demo)
 
-This document defines the next phase, not shipped participant-record features. The sprint only changes fictional enrollment form presentation and error recovery. Real participants, government affiliations, phone contacts, documents, and payment information are out of scope.
+A first slice implements an optional fictional display label, version-checked writes, and an explicit conflict form. Administrators can assign or remove fictional case managers from the profile. No persisted drafts have shipped. The migration only adds two tables, with no inferred assignments or changed legacy case rows. Real participants, government affiliations, phone contacts, documents, and payment information are out of scope.
 
 ## Preserve current records and links
 
@@ -11,7 +11,7 @@ This document defines the next phase, not shipped participant-record features. T
 
 ## Proposed first work packages
 
-1. **Schema rehearsal.** Prototype an additive one-to-one `case_profiles(case_id, preferred_display_label, version, updated_at, updated_by)`, with immutable parent key, role-scoped reads/writes, and default version 1. Existing names stay authoritative until an explicitly added label is selected. No personal names, phone, home address, legal narrative, uploads, or payment fields in the fictional fixtures.
+1. **Schema rehearsal.** Prototype an additive one-to-one `case_profiles(case_id, display_label, version, updated_at, updated_by)`, with immutable parent key, role-scoped reads/writes, and default version 1. Existing names stay authoritative until an explicitly added label is selected. No personal names, phone, home address, legal narrative, uploads, or payment fields in the fictional fixtures.
 2. **Authorization.** Admin may edit all fictional case profiles. Case managers may edit only explicitly assigned synthetic cases after an assignment table/backfill is reviewed. Do not infer assignment from enrollment history and do not enable edits for legacy unassigned cases. Finance remains limited to existing simulated financial routes; a participant never receives another profile or staff drafts. Preserve current read behavior until an explicitly tested transition plan is approved.
 3. **Write and recovery contract.** An edit posts a CSRF token and the displayed row version. Validate known fields, recheck role and assignment in the write transaction, and update only the matching version. If stale, return 409 and show current vs submitted values without silently overwriting either. Use no-store responses; keep drafts server-side, scoped to staff and case, with cancellation, expiry and explicit clearing on save. Do not store form data in browser local storage.
 4. **Migration and rollback.** Take a consistent SQLite backup, compare row counts/keys and run `foreign_key_check` and `integrity_check`. Run the candidate on a disposable copy and verify a second migration is a no-op. Rehearse rollback from an intentionally interrupted migration and from the pre-upgrade backup. A rollback preserves the original database and must not silently claim to retain later writes.

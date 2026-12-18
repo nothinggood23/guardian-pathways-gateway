@@ -1,7 +1,7 @@
 import os,secrets,hmac,sqlite3
 from flask import Flask,request,session,redirect,render_template_string,abort
 from werkzeug.security import check_password_hash
-import ledger,enrollment,accounts,finance,staff,totp
+import ledger,enrollment,accounts,finance,staff,totp,case_records
 app=Flask(__name__)
 @app.template_filter('money')
 def money(cents):
@@ -9,7 +9,7 @@ def money(cents):
 app.secret_key=os.environ['SECRET_KEY']
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict',SESSION_COOKIE_SECURE=os.getenv('HTTPS','1')=='1',MAX_CONTENT_LENGTH=16384,PERMANENT_SESSION_LIFETIME=1800)
 DB=os.getenv('DATABASE','integrated-demo.db')
-ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB); staff.initialize(DB)
+ledger.initialize(DB); enrollment.initialize(DB); accounts.initialize(DB); staff.initialize(DB); case_records.initialize(DB)
 STYLE="""<meta name=viewport content='width=device-width,initial-scale=1'><meta name=color-scheme content=dark><style>
 :root{--bg:#0b1220;--panel:#17243a;--line:#35455e;--ink:#f2f5fa;--muted:#b3c1d4;--gold:#e3bf7d}
 *{box-sizing:border-box}body{background:radial-gradient(circle at top right,#1c3350 0%,var(--bg) 48%);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;max-width:1440px;min-height:100vh;margin:auto;padding:clamp(16px,4vw,42px)}
@@ -42,8 +42,8 @@ def guard():
   role=staff.validate(DB,session.get('username'),session.get('staff_version'))
   if not role: session.clear(); abort(401)
   if request.endpoint in ('financial_center','simulate','reverse') and role not in ('admin','finance_officer'): abort(403)
-  if request.endpoint in ('enroll','profile','credentials') and role not in ('admin','case_manager'): abort(403)
-  if request.endpoint in ('staff_admin','staff_disable','staff_reset') and role!='admin': abort(403)
+  if request.endpoint in ('enroll','profile','profile_label','credentials') and role not in ('admin','case_manager'): abort(403)
+  if request.endpoint in ('staff_admin','staff_disable','staff_reset','profile_assignment') and role!='admin': abort(403)
  else: abort(403) if session.get('participant') else abort(401)
 @app.get('/health')
 def health():
@@ -167,8 +167,71 @@ def profile(i):
   if not p: abort(404)
   req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
   hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
- return render_template_string(STYLE+PROFILE,p=p,req=req,hist=hist)
+ return profile_page(p,req,hist)
+
+def profile_page(p,req,hist,error=None,draft=None):
+ try:
+  state=case_records.read(DB,p['id'],session.get('username'),session.get('staff_version'))
+  managers=case_records.assignment_options(DB,p['id'],session.get('username'),session.get('staff_version')) if session.get('role')=='admin' else None
+ except PermissionError: abort(403)
+ return render_template_string(STYLE+PROFILE+PROFILE_LABEL+PROFILE_ASSIGNMENTS,p=p,req=req,hist=hist,state=state,error=error,draft=draft,managers=managers)
+
+@app.post('/case/<int:i>/label')
+def profile_label(i):
+ raw=request.form.get('version','')
+ draft=request.form.get('label','')
+ if not raw.isascii() or not raw.isdecimal() or len(raw)>18: abort(400)
+ try:
+  case_records.save(DB,i,session.get('username'),session.get('staff_version'),int(raw),draft)
+ except PermissionError: abort(403)
+ except LookupError: abort(404)
+ except (case_records.Conflict,ValueError) as exc:
+  with ledger.transaction(DB) as c:
+   p=c.execute('SELECT * FROM cases WHERE id=?',(i,)).fetchone()
+   if not p: abort(404)
+   req=c.execute('SELECT * FROM requirements WHERE case_id=?',(i,)).fetchall()
+   hist=c.execute('SELECT * FROM case_history WHERE case_id=? ORDER BY id DESC',(i,)).fetchall()
+  conflict=isinstance(exc,case_records.Conflict)
+  message='Someone saved another version. Review the current label before trying again.' if conflict else str(exc)
+  return profile_page(p,req,hist,error=message,draft=draft[:60]),409 if conflict else 400
+ return redirect(f'/case/{i}#case-display-label')
 PROFILE="""<a href='/'>Dashboard</a><h1>{{p.name}}</h1><p>FICTIONAL · {{p.agreement}} · {{p.status}}</p><section><h2>Participant portal access</h2><form method=post action='/case/{{p.id}}/credentials'><input type=hidden name=csrf value='{{session.csrf}}'><label class="guardian-field-label" for="demo-portal-password">New demo portal password</label><p id="demo-portal-password-help" class="guardian-field-help">Use 12 to 128 characters. Do not reuse a real password.</p><input id="demo-portal-password" aria-describedby="demo-portal-password-help" type=password name=password autocomplete=new-password minlength=12 maxlength=128 required><button>Set or reset demo password</button></form></section><section><h2>Program milestones</h2>{% for r in req %}<form method=post><input type=hidden name=csrf value='{{session.csrf}}'><input type=hidden name=kind value='{{r.kind}}'>{{r.kind}} — {{'Complete' if r.done else 'Pending'}} {% if not r.done and p.status=='Active' %}<button>Mark complete</button>{% endif %}</form>{% endfor %}</section><section><h2>Program status</h2><form method=post><input type=hidden name=csrf value='{{session.csrf}}'><label for="profile-case-status" class="guardian-field-label">Case status</label><select id="profile-case-status" name=status>{% for status in ("Pending","Active","Completed") %}<option{% if p.status==status %} selected{% endif %}>{{status}}</option>{% endfor %}</select><button>Update</button></form></section><section><h2>Case activity</h2>{% for h in hist %}<p>{{h.status}} · {{h.created}}</p>{% endfor %}</section>"""
+PROFILE_LABEL="""<section id="case-display-label" aria-labelledby="display-label-heading"><h2 id="display-label-heading">Fictional display label</h2>
+<p id="saved-case-label">Current label: {{state.label or 'None set'}}</p>
+{% if state.editable %}
+<form method=post action="/case/{{p.id}}/label">
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=version value="{{state.version}}">
+{% if error %}<p id="display-label-error" role="alert" class="guardian-form-error">{{error}}</p>{% endif %}
+<label for="case-label-input" class="guardian-field-label">Display label</label>
+<p id="case-label-help" class="guardian-field-help">Optional. Use a fictional label up to 60 characters. This does not change the case name or reference.</p>
+<input id="case-label-input" name=label maxlength=60 value="{{state.label if draft is none else draft}}" aria-describedby="case-label-help{% if error %} display-label-error{% endif %}"{% if error %} autofocus{% endif %}>
+<button>{{'Save reviewed label' if error else 'Save display label'}}</button>
+{% if error %}<a href="/case/{{p.id}}#case-display-label">Discard draft</a>{% endif %}
+</form>
+{% else %}<p>Only administrators and assigned case managers can change this label.</p>{% endif %}</section>"""
+
+@app.post('/case/<int:i>/assignment')
+def profile_assignment(i):
+ operation=request.form.get('operation')
+ if operation not in ('grant','remove'): abort(400)
+ try:
+  case_records.assign(DB,i,session.get('username'),session.get('staff_version'),request.form.get('manager'),operation=='grant')
+ except PermissionError: abort(403)
+ except LookupError: abort(404)
+ except ValueError: abort(400)
+ return redirect(f'/case/{i}#case-assignments')
+
+PROFILE_ASSIGNMENTS="""{% if managers is not none %}<section id="case-assignments" aria-labelledby="case-assignment-heading"><h2 id="case-assignment-heading">Fictional case assignments</h2>
+<p>Assigning a case manager allows them to edit this case’s display label.</p>
+{% for manager in managers %}
+<article><p>{{manager.username}} · {{'Assigned' if manager.assigned else 'Not assigned'}}{% if manager.disabled %} · Disabled{% endif %}</p>
+{% if manager.assigned or not manager.disabled %}
+<form method=post action="/case/{{p.id}}/assignment">
+<input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=manager value="{{manager.username}}">
+<button name=operation value="{{'remove' if manager.assigned else 'grant'}}">{{'Remove assignment for' if manager.assigned else 'Assign'}} {{manager.username}}</button>
+</form>{% endif %}</article>
+{% else %}<p>No fictional case managers yet.</p>{% endfor %}</section>{% endif %}"""
+
 @app.get('/finance')
 def financial_center():
  try:

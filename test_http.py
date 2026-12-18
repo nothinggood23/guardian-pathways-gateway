@@ -161,6 +161,28 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(duplicate.headers['Cache-Control'],'no-store')
         self.assertEqual(counts(),after)
 
+    def test_profile_label_requires_csrf_and_live_assignment(self):
+        import staff
+        staff.create(os.environ['DATABASE'],'labelworker','label-worker-password','case_manager')
+        def login(username,password):
+            c=self.app.test_client()
+            csrf=self.csrf(c,'/login')
+            self.assertEqual(c.post('/login',data={'csrf':csrf,'username':username,'password':password}).status_code,302)
+            with c.session_transaction() as sess: return c,sess['csrf']
+        worker,wtoken=login('labelworker','label-worker-password')
+        admin,atoken=login('admin','demo-test-password')
+        assignment='/case/1/assignment'
+        label='/case/1/label'
+        data={'manager':'labelworker','operation':'grant'}
+        self.assertEqual(worker.post(assignment,data=dict(data,csrf=wtoken)).status_code,403)
+        self.assertEqual(admin.post(assignment,data=data).status_code,403)
+        self.assertEqual(worker.post(label,data={'csrf':wtoken,'version':'0','label':'Not assigned'}).status_code,403)
+        self.assertEqual(admin.post(assignment,data=dict(data,csrf=atoken)).status_code,302)
+        self.assertEqual(worker.post(label,data={'csrf':wtoken,'version':'0','label':'Assigned fiction'}).status_code,302)
+        self.assertEqual(admin.post(assignment,data=dict(data,csrf=atoken,operation='remove')).status_code,302)
+        self.assertEqual(worker.post(label,data={'csrf':wtoken,'version':'1','label':'No longer assigned'}).status_code,403)
+        self.assertIn(b'Current label: Assigned fiction',admin.get('/case/1').data)
+
     def test_staff(self):
         c=self.app.test_client()
         self.assertEqual(c.get('/').status_code,401)
