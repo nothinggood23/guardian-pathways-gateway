@@ -1,6 +1,11 @@
+import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +56,77 @@ class CaseRecordsTests(unittest.TestCase):
         with sqlite3.connect(restored) as backup, sqlite3.connect(self.db) as c:
             backup.backup(c)
             self.assertEqual(snapshot(c),baseline)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX SIGKILL")
+    def test_process_death_during_schema_upgrade_preserves_previous_state(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            baseline = tuple(db.iterdump())
+        child_program = """
+from contextlib import contextmanager
+import os
+import signal
+import sys
+import case_records
+import ledger
+
+real_transaction = ledger.transaction
+
+class InterruptAfterFirstStatement:
+    def __init__(self, db):
+        self.db = db
+        self.applied = False
+
+    def execute(self, sql):
+        if self.applied:
+            assert self.db.in_transaction
+            exists = self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='case_profiles'"
+            ).fetchone()
+            assert exists is not None, "first schema change did not occur"
+            print("Interrupted after first uncommitted schema statement", flush=True)
+            os.kill(os.getpid(), signal.SIGKILL)
+        result = self.db.execute(sql)
+        self.applied = True
+        return result
+
+@contextmanager
+def interrupted_transaction(path):
+    with real_transaction(path) as db:
+        yield InterruptAfterFirstStatement(db)
+
+ledger.transaction = interrupted_transaction
+case_records.initialize(sys.argv[1])
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", child_program, str(self.db)],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(child.returncode, -signal.SIGKILL, child.stderr)
+        self.assertIn("Interrupted after first uncommitted schema statement", child.stdout)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(tuple(db.iterdump()), baseline)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertIsNotNone(accounts.authenticate(
+            self.db, self.case, "fictional-participant-password"
+        ))
+
+        case_records.initialize(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            upgraded = tuple(db.iterdump())
+            self.assertNotEqual(upgraded, baseline)
+            self.assertIsNotNone(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='case_profiles'"
+            ).fetchone())
+        case_records.initialize(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(tuple(db.iterdump()), upgraded)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertIsNotNone(accounts.authenticate(
+            self.db, self.case, "fictional-participant-password"
+        ))
 
     def test_assignment_refresh_conflict_and_exact_audit(self):
         case_records.initialize(self.db)
